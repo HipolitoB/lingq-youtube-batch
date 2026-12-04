@@ -6,6 +6,7 @@ lingq_api_key.txt
 raw_links.md
 urls.txt
 results.csv
+manual_import_report.txt
 out/
 
 # Python cache

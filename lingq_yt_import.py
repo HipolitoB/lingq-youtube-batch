@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import getpass
 import json
@@ -37,7 +38,9 @@ LINGQ_IMPORT_URL = "https://www.lingq.com/api/v3/{lang}/lessons/import/"
 API_KEY_FILE = Path(__file__).with_name("lingq_api_key.txt")
 PUNCT_RE = re.compile(r"[.!?]")
 RESULTS_FILE = Path("results.csv")
-RATE_LIMIT_BACKOFFS = (60, 180, 600)
+MANUAL_REPORT_FILE = Path("manual_import_report.txt")
+VIDEO_TIMEOUT_SECONDS = 180
+RATE_LIMIT_BACKOFFS = (60,)
 
 
 class RateLimited(Exception):
@@ -585,6 +588,25 @@ def write_results_csv(rows: list[dict[str, str]], path: Path = RESULTS_FILE) -> 
         writer.writerows(rows)
 
 
+def write_manual_report(rows: list[dict[str, str]], path: Path = MANUAL_REPORT_FILE) -> int:
+    """Write a report log of all videos not imported so the user can add them manually."""
+    pending = [r for r in rows if not (r.get("status") or "").startswith("https://")]
+    lines = [
+        "# Manual Import Report",
+        f"# Total not imported: {len(pending)}",
+        "",
+    ]
+    for r in pending:
+        vid = r.get("id", "")
+        url = f"https://www.youtube.com/watch?v={vid}" if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) else vid
+        lang = r.get("lang") or "-"
+        title = r.get("title") or "-"
+        status = r.get("status") or "-"
+        lines.append(f"{url} | {lang} | {status} | {title}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return len(pending)
+
+
 def prompt_user_data(args: argparse.Namespace, api_key: str | None) -> str | None:
     """Interactive prompter for the user to enter their API key, URLs/file, language, and options."""
     print("=== LingQ YouTube Batch Importer Setup ===")
@@ -665,15 +687,38 @@ def main() -> int:
     for idx, u in enumerate(urls_to_run):
         vid = parse_video_id(u) or u
         rec: dict[str, str] | None = None
+        deadline = time.monotonic() + VIDEO_TIMEOUT_SECONDS
         for rl_attempt in range(len(RATE_LIMIT_BACKOFFS) + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                rec = {
+                    "id": vid,
+                    "title": "",
+                    "lang": "",
+                    "track": "",
+                    "status": f"SKIP (timeout >{VIDEO_TIMEOUT_SECONDS}s)",
+                }
+                break
             try:
-                rec = process_video(session, u, api_key, args)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    fut = pool.submit(process_video, session, u, api_key, args)
+                    rec = fut.result(timeout=remaining)
+                break
+            except concurrent.futures.TimeoutError:
+                rec = {
+                    "id": vid,
+                    "title": "",
+                    "lang": "",
+                    "track": "",
+                    "status": f"SKIP (timeout >{VIDEO_TIMEOUT_SECONDS}s)",
+                }
                 break
             except RateLimited as exc:
-                if rl_attempt < len(RATE_LIMIT_BACKOFFS):
+                remaining_after = deadline - time.monotonic()
+                if rl_attempt < len(RATE_LIMIT_BACKOFFS) and remaining_after > RATE_LIMIT_BACKOFFS[rl_attempt]:
                     wait_s = RATE_LIMIT_BACKOFFS[rl_attempt]
                     print(
-                        f"[{idx + 1}/{len(urls_to_run)}] {vid} -> {exc}; waiting {wait_s}s before retry ({rl_attempt + 1}/{len(RATE_LIMIT_BACKOFFS)})...",
+                        f"[{idx + 1}/{len(urls_to_run)}] {vid} -> {exc}; waiting {wait_s}s before retry...",
                         flush=True,
                     )
                     time.sleep(wait_s)
@@ -683,12 +728,9 @@ def main() -> int:
                         "title": "",
                         "lang": "",
                         "track": "",
-                        "status": "RATE-LIMITED (stopped)",
+                        "status": f"SKIP (rate-limited >{VIDEO_TIMEOUT_SECONDS}s)",
                     }
-                    new_by_id[vid] = rec
-                    write_results_csv(merge_results(all_urls, prev_by_id, new_by_id))
-                    print("YouTube rate limit hit; stopped. Re-run later with --resume.", flush=True)
-                    return 3
+                    break
 
         assert rec is not None
         new_by_id[rec["id"]] = rec
@@ -696,11 +738,15 @@ def main() -> int:
             f"[{idx + 1}/{len(urls_to_run)}] {rec['id']} | {rec['lang'] or '-'} | {rec['track'] or '-'} | {rec['title'][:50]} -> {rec['status']}",
             flush=True,
         )
-        write_results_csv(merge_results(all_urls, prev_by_id, new_by_id))
+        merged = merge_results(all_urls, prev_by_id, new_by_id)
+        write_results_csv(merged)
         if idx < len(urls_to_run) - 1 and args.delay > 0:
             time.sleep(args.delay)
 
-    print("\nSummary written to results.csv")
+    final_rows = merge_results(all_urls, prev_by_id, new_by_id)
+    write_results_csv(final_rows)
+    manual_count = write_manual_report(final_rows)
+    print(f"\nSummary written to {RESULTS_FILE} | Manual report ({manual_count} items) written to {MANUAL_REPORT_FILE}")
     return 0
 
 
