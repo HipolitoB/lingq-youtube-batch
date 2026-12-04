@@ -267,8 +267,19 @@ def detect_language_from_clues(
         return None
     sorted_all = sorted(caption_tracks, key=lambda t: t.get("kind") == "asr")
     avail_codes = {map_yt_lang_to_lingq(t.get("languageCode", "")) for t in caption_tracks}
+    details = yt.get("videoDetails") or {}
 
-    # 1. Original audio track -> linked default/primary caption track
+    # 1. Strong non-Latin script clue in video title / channel author (e.g., 小Lin说 -> zh)
+    title_clue = _detect_script_clue(f"{details.get('title', '')} {details.get('author', '')}")
+    if title_clue:
+        if title_clue in avail_codes:
+            return title_clue
+        if title_clue == "zh":
+            for zh_var in ("zh-t", "hk"):
+                if zh_var in avail_codes:
+                    return zh_var
+
+    # 2. Original audio track -> linked default/primary caption track
     audio_tracks = renderer.get("audioTracks") or []
     default_audio_idx = renderer.get("defaultAudioTrackIndex")
     if isinstance(default_audio_idx, int) and 0 <= default_audio_idx < len(audio_tracks):
