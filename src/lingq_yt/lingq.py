@@ -205,7 +205,17 @@ class LingQClient:
                 )
 
             if 200 <= resp.status_code < 300:
-                return ImportResult(success=True)
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = {}
+                if isinstance(body, dict) and ("nextLesson" in body or "avatar" in body or body.get("is_updated") is True):
+                    return ImportResult(success=True)
+                return ImportResult(
+                    success=False,
+                    error_code=ErrorCode.ERR_LINGQ_COMPLETE_REJECTED,
+                    error_detail=f"Unexpected /complete/ response body: {str(body)[:200]}",
+                )
 
             return ImportResult(
                 success=False,

@@ -123,6 +123,7 @@ def test_complete_lesson_default_and_mark_known_and_403_halt() -> None:
     mock_sess = MagicMock()
     ok_resp = MagicMock()
     ok_resp.status_code = 200
+    ok_resp.json.return_value = {"nextLesson": {"id": 48184279}, "avatar": {"credits": 1}, "is_updated": False}
     mock_sess.post.return_value = ok_resp
 
     client = LingQClient("test_token_123456", session=mock_sess)
@@ -138,6 +139,17 @@ def test_complete_lesson_default_and_mark_known_and_403_halt() -> None:
     assert res_known.success is True
     _, kwargs2 = mock_sess.post.call_args
     assert kwargs2["json"] == {"markKnown": True}
+
+    # HTTP 200 with unexpected body should return ERR_LINGQ_COMPLETE_REJECTED
+    bad_resp = MagicMock()
+    bad_resp.status_code = 200
+    bad_resp.json.return_value = {"unexpected": True}
+    mock_sess.post.return_value = bad_resp
+    client._last_post_ts = 0.0
+    res_bad = client.complete_lesson("ru", "48183698")
+    assert res_bad.success is False
+    assert res_bad.error_code is not None
+    assert res_bad.error_code.value == "ERR_LINGQ_COMPLETE_REJECTED"
 
     err_resp = MagicMock()
     err_resp.status_code = 401

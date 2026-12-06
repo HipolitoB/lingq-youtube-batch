@@ -319,7 +319,9 @@ def _cmd_complete(args: argparse.Namespace, data_dir: Path) -> int:
     completed_count = 0
 
     for rec in store.iter_latest_records():
-        if rec.status != "IMPORTED" or not rec.lingq_lesson_url or rec.completed_at:
+        if rec.status != "IMPORTED" or not rec.lingq_lesson_url:
+            continue
+        if rec.completed_at and not args.force:
             continue
         lang = rec.target_lingq_lang or rec.detected_lang
         if args.lang and lang != args.lang:
@@ -425,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     p_done.add_argument("--mark-known", action="store_true", help="Mark remaining blue words as Known (default: false).")
     p_done.add_argument("--limit", type=int, help="Maximum number of lessons to complete in this run.")
     p_done.add_argument("--dry-run", action="store_true", help="Print matching lessons without calling LingQ API.")
+    p_done.add_argument("--force", action="store_true", help="Re-complete lessons even if completed_at is already set.")
     p_done.add_argument("--lingq-api-key")
     p_done.add_argument("--allow-insecure-local-secrets", action="store_true")
 
