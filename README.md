@@ -2,7 +2,15 @@
 
 Standalone Python tool that replicates the **LingQ Importer v3.0.0** browser extension pipeline for bulk YouTube-to-LingQ imports without opening YouTube tabs manually.
 
-## Features
+## Known Issues & Disclaimer
+
+- **Windows Chromium / Brave Cookie Decryption (`Failed to decrypt with DPAPI`):** On Windows, `yt-dlp --cookies-from-browser brave` (and Chrome/Edge) fails both when the browser is open (locked SQLite DB) and on Chromium v127+ due to App-Bound Encryption. Use `--cookies-browser none` or `--cookies-browser firefox` instead.
+
+## Roadmap
+
+- **Cookies file support (`--cookies cookies.txt`):** Allow passing an exported Netscape `cookies.txt` file to `yt-dlp` instead of `--cookies-from-browser`.
+- **Local transcription fallback (`faster-whisper`):** Download audio-only via `yt-dlp` and transcribe locally to `.srt`/`.vtt` to bypass YouTube `timedtext` HTTP 429 limits completely.
+- **LingQ lesson dedupe:** Query existing LingQ lessons before uploading to avoid duplicate imports.
 
 - **YouTube URL validation (`is_youtube_url`)**: verifies URLs belong to YouTube (`youtube.com`, `youtu.be`, `shorts`, `live`) before fetching.
 - **Subtitle pre-check (`has_subtitles`)**: skips videos without captions before attempting any upload.
