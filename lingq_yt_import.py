@@ -13,6 +13,7 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import webbrowser
@@ -36,6 +37,12 @@ INNERTUBE_HEADERS = {
 }
 LINGQ_IMPORT_URL = "https://www.lingq.com/api/v3/{lang}/lessons/import/"
 API_KEY_FILE = Path(__file__).with_name("lingq_api_key.txt")
+YT_API_KEY_FILE = Path(__file__).with_name("youtube_api_key.txt")
+YT_DATA_API_URL = "https://www.googleapis.com/youtube/v3/videos"
+BRAVE_PATHS = (
+    Path(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"),
+    Path(os.environ.get("LOCALAPPDATA", "")) / r"BraveSoftware\Brave-Browser\Application\brave.exe",
+)
 PUNCT_RE = re.compile(r"[.!?]")
 RESULTS_FILE = Path("results.csv")
 MANUAL_REPORT_FILE = Path("manual_import_report.txt")
@@ -68,6 +75,61 @@ def parse_video_id(url_or_id: str) -> str | None:
     text = url_or_id.strip()
     if not text:
         return None
+
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None
     if re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
         return text
     parsed = urllib.parse.urlparse(text)
@@ -84,6 +146,61 @@ def parse_video_id(url_or_id: str) -> str | None:
         parts = [p for p in parsed.path.split("/") if p]
         if len(parts) >= 2 and parts[0] in {"shorts", "live", "embed"}:
             return parts[1]
+    return None
+
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
     return None
 
 
@@ -119,13 +236,121 @@ def load_api_key() -> str | None:
     return None
 
 
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None
+
+
+def load_youtube_api_key(cli_key: str | None = None) -> str | None:
+    """Load optional YouTube Data API v3 key from CLI, env, or youtube_api_key.txt."""
+    if cli_key and cli_key.strip():
+        return cli_key.strip()
+    env_key = os.environ.get("YOUTUBE_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    if YT_API_KEY_FILE.is_file():
+        file_key = YT_API_KEY_FILE.read_text(encoding="utf-8").strip()
+        if file_key:
+            return file_key
+    return None
+
+
+def fetch_youtube_api_metadata(
+    session: requests.Session,
+    video_id: str,
+    yt_api_key: str,
+) -> dict[str, Any] | None:
+    """Fetch snippet metadata (title, author, defaultAudioLanguage, thumbnail) via YouTube Data API v3."""
+    try:
+        resp = session.get(
+            YT_DATA_API_URL,
+            params={"part": "snippet", "id": video_id, "key": yt_api_key},
+            timeout=15,
+        )
+        if not resp.ok:
+            return None
+        items = (resp.json() or {}).get("items") or []
+        if not items:
+            return None
+        snippet = items[0].get("snippet") or {}
+        thumbs = snippet.get("thumbnails") or {}
+        best_thumb = None
+        for q in ("maxres", "standard", "high", "medium", "default"):
+            if q in thumbs and thumbs[q].get("url"):
+                best_thumb = thumbs[q]["url"]
+                break
+        return {
+            "title": snippet.get("title"),
+            "author": snippet.get("channelTitle"),
+            "shortDescription": snippet.get("description", ""),
+            "defaultAudioLanguage": snippet.get("defaultAudioLanguage"),
+            "image": best_thumb,
+        }
+    except requests.RequestException:
+        return None
+
+
 def open_in_browser(url: str) -> bool:
-    """Open url in the OS default browser immediately. Returns True on success."""
+    """Open url in Brave (if installed on Windows) or OS default browser immediately."""
     if not url.startswith("https://www.lingq.com"):
         return False
     try:
         system = platform.system()
         if system == "Windows":
+            for brave_exe in BRAVE_PATHS:
+                if brave_exe.is_file():
+                    subprocess.Popen([str(brave_exe), url])
+                    return True
             os.startfile(url)  # type: ignore[attr-defined]
         elif system == "Darwin":
             subprocess.Popen(["open", url])
@@ -237,6 +462,61 @@ def _detect_script_clue(text: str) -> str | None:
     """Infer a likely LingQ language code from Unicode script clues in title/description."""
     if not text:
         return None
+
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None
     if re.search(r"[\u3040-\u309f\u30a0-\u30ff]", text):
         return "ja"
     if re.search(r"[\uac00-\ud7af\u1100-\u11ff]", text):
@@ -260,6 +540,61 @@ def _detect_script_clue(text: str) -> str | None:
     return None
 
 
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None
+
+
 def detect_language_from_clues(
     yt: dict[str, Any],
     renderer: dict[str, Any],
@@ -268,6 +603,61 @@ def detect_language_from_clues(
     caption_tracks = renderer.get("captionTracks") or []
     if not caption_tracks:
         return None
+
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None
     sorted_all = sorted(caption_tracks, key=lambda t: t.get("kind") == "asr")
     avail_codes = {map_yt_lang_to_lingq(t.get("languageCode", "")) for t in caption_tracks}
     details = yt.get("videoDetails") or {}
@@ -324,7 +714,62 @@ def pick_tracks(
     """Select matching caption tracks sorted with manual tracks before ASR."""
     caption_tracks = renderer.get("captionTracks") or []
     if not caption_tracks:
-        return None, []
+        return None
+
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None, []
     sorted_all = sorted(caption_tracks, key=lambda t: t.get("kind") == "asr")
     if target_lang:
         norm_target = normalize_lingq_lang(target_lang)
@@ -332,7 +777,62 @@ def pick_tracks(
         return norm_target, matched
     detected = detect_language_from_clues(yt or {}, renderer)
     if not detected:
-        return None, []
+        return None
+
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None, []
     matched = [t for t in sorted_all if map_yt_lang_to_lingq(t.get("languageCode", "")) == detected]
     return detected, matched
 
@@ -348,11 +848,121 @@ def fetch_subtitles(
     if not tracks:
         return None
 
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None
+
     primary = tracks[0]
     is_asr = primary.get("kind") == "asr"
     base_url = clean_caption_url(primary.get("baseUrl", ""))
     if not base_url:
         return None
+
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
+    return None
 
     if is_asr:
         json3_url = f"{base_url}&fmt=json3&xosf="
@@ -383,6 +993,61 @@ def fetch_subtitles(
     except requests.RequestException:
         pass
 
+    return None
+
+
+def fetch_subtitles_ytdlp(
+    video_id: str,
+    lang: str,
+    cookies_browser: str = "brave",
+) -> tuple[str, str, bytes, str] | None:
+    """Fetch subtitles using yt-dlp (with browser cookies when configured)."""
+    yt_url = f"https://www.youtube.com/watch?v={video_id}"
+    lang_candidates = [lang]
+    if lang == "he":
+        lang_candidates.append("iw")
+    elif lang == "tl":
+        lang_candidates.append("fil")
+    elif lang == "zh-t":
+        lang_candidates.extend(["zh-Hant", "zh-TW", "zh-HK"])
+    elif lang == "zh":
+        lang_candidates.extend(["zh-Hans", "zh-CN"])
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out_tpl = str(Path(tmpdir) / "%(id)s.%(ext)s")
+        cmd = [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--skip-download",
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-langs",
+            ",".join(lang_candidates),
+            "--sub-format",
+            "ttml/vtt/srt",
+            "--no-warnings",
+            "-o",
+            out_tpl,
+        ]
+        if cookies_browser and cookies_browser.lower() != "none":
+            cmd.extend(["--cookies-from-browser", cookies_browser])
+        cmd.append(yt_url)
+
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
+
+        if proc.returncode != 0:
+            return None
+
+        for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
+            files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
+            if files:
+                raw = files[0].read_bytes()
+                if raw.strip():
+                    return (f"subs.{ext}", mime, raw, f"ytdlp-{cookies_browser}-{ext}")
     return None
 
 
@@ -470,6 +1135,24 @@ def process_video(
     title = video_details.get("title") or f"YouTube {video_id}"
     thumbs = (video_details.get("thumbnail") or {}).get("thumbnails") or []
     image_url = thumbs[-1].get("url") if thumbs else None
+
+    yt_api_key = getattr(args, "yt_api_key", None)
+    if yt_api_key:
+        api_meta = fetch_youtube_api_metadata(session, video_id, yt_api_key)
+        if api_meta:
+            if api_meta.get("title"):
+                title = api_meta["title"]
+                video_details["title"] = api_meta["title"]
+            if api_meta.get("author"):
+                video_details["author"] = api_meta["author"]
+            if api_meta.get("shortDescription"):
+                video_details["shortDescription"] = api_meta["shortDescription"]
+            if api_meta.get("defaultAudioLanguage"):
+                video_details["defaultAudioLanguage"] = api_meta["defaultAudioLanguage"]
+            if api_meta.get("image"):
+                image_url = api_meta["image"]
+            yt["videoDetails"] = video_details
+
     if not has_subtitles(yt):
         return {"id": video_id, "title": title, "lang": "", "track": "", "status": "SKIP (no subtitles)"}
 
@@ -481,7 +1164,17 @@ def process_video(
         avail = ", ".join(sorted({t.get("languageCode", "?") for t in caption_tracks}))
         return {"id": video_id, "title": title, "lang": args.lang or "", "track": "", "status": f"SKIP (no matching track; available: {avail})"}
 
-    subs = fetch_subtitles(session, matched_tracks)
+    subs = None
+    cookies_browser = getattr(args, "cookies_browser", "brave")
+    if getattr(args, "ytdlp", False):
+        subs = fetch_subtitles_ytdlp(video_id, lang, cookies_browser=cookies_browser)
+    if not subs:
+        try:
+            subs = fetch_subtitles(session, matched_tracks)
+        except RateLimited:
+            subs = fetch_subtitles_ytdlp(video_id, lang, cookies_browser=cookies_browser)
+            if not subs:
+                raise
     if not subs:
         return {"id": video_id, "title": title, "lang": lang, "track": "", "status": "SKIP (empty/invalid subtitles)"}
 
@@ -647,7 +1340,10 @@ def main() -> int:
     parser.add_argument("--course-title", help="Target LingQ collection/course title.")
     parser.add_argument("--level", type=int, help="Lesson difficulty level integer.")
     parser.add_argument("--tags", help="Comma-separated list of tags.")
-    parser.add_argument("--delay", type=float, default=5.0, help="Delay in seconds between videos (default: 5.0).")
+    parser.add_argument("--delay", type=float, default=20.0, help="Delay in seconds between videos (default: 20.0).")
+    parser.add_argument("--yt-api-key", help="Optional YouTube Data API v3 key (or set YOUTUBE_API_KEY / youtube_api_key.txt).")
+    parser.add_argument("--ytdlp", action="store_true", help="Use yt-dlp with browser cookies as primary subtitle fetcher.")
+    parser.add_argument("--cookies-browser", default="brave", help="Browser for yt-dlp --cookies-from-browser (default: brave; 'none' to disable).")
     parser.add_argument("--open", action="store_true", help="Open each imported lesson in the OS default browser immediately after import.")
     parser.add_argument("--resume", action="store_true", help="Skip videos already imported or marked no-subtitles in results.csv.")
     parser.add_argument("--max", type=int, dest="max_videos", help="Process at most N pending videos in this run.")
@@ -655,6 +1351,7 @@ def main() -> int:
     args = parser.parse_args()
 
     api_key = load_api_key()
+    args.yt_api_key = load_youtube_api_key(getattr(args, "yt_api_key", None))
     if args.prompt or not args.inputs or (not args.dry_run and not api_key and sys.stdin.isatty()):
         api_key = prompt_user_data(args, api_key)
 

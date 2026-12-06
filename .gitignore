@@ -1,5 +1,6 @@
 # Personal credentials & local outputs
 lingq_api_key.txt
+youtube_api_key.txt
 .env
 
 # Personal URL lists, logs, and downloaded subtitles
