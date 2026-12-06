@@ -75,6 +75,23 @@ def parse_video_id(url_or_id: str) -> str | None:
     text = url_or_id.strip()
     if not text:
         return None
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", text):
+        return text
+    parsed = urllib.parse.urlparse(text)
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if host == "youtu.be":
+        part = parsed.path.strip("/").split("/")[0]
+        return part or None
+    if host.endswith("youtube.com"):
+        qs = urllib.parse.parse_qs(parsed.query)
+        if "v" in qs and qs["v"]:
+            return qs["v"][0]
+        parts = [p for p in parsed.path.split("/") if p]
+        if len(parts) >= 2 and parts[0] in {"shorts", "live", "embed"}:
+            return parts[1]
+    return None
 
 
 def fetch_subtitles_ytdlp(
