@@ -642,6 +642,51 @@ def detect_language_from_clues(
     caption_tracks = renderer.get("captionTracks") or []
     if not caption_tracks:
         return None
+    sorted_all = sorted(caption_tracks, key=lambda t: t.get("kind") == "asr")
+    avail_codes = {map_yt_lang_to_lingq(t.get("languageCode", "")) for t in caption_tracks}
+    details = yt.get("videoDetails") or {}
+
+    # 1. Strong non-Latin script / diacritic clue in video title / channel author
+    title_clue = _detect_script_clue(f"{details.get('title', '')} {details.get('author', '')}")
+    if title_clue:
+        if title_clue in avail_codes:
+            return title_clue
+        if title_clue == "zh":
+            for zh_var in ("zh-t", "hk"):
+                if zh_var in avail_codes:
+                    return zh_var
+
+    # 2. Original audio track -> linked default/primary caption track
+    audio_tracks = renderer.get("audioTracks") or []
+    default_audio_idx = renderer.get("defaultAudioTrackIndex")
+    if isinstance(default_audio_idx, int) and 0 <= default_audio_idx < len(audio_tracks):
+        audio_track = audio_tracks[default_audio_idx] or {}
+        cap_idx = audio_track.get("defaultCaptionTrackIndex")
+        if isinstance(cap_idx, int) and 0 <= cap_idx < len(caption_tracks):
+            return map_yt_lang_to_lingq(caption_tracks[cap_idx].get("languageCode", ""))
+        cap_indices = audio_track.get("captionTrackIndices") or []
+        if cap_indices and isinstance(cap_indices[0], int) and 0 <= cap_indices[0] < len(caption_tracks):
+            return map_yt_lang_to_lingq(caption_tracks[cap_indices[0]].get("languageCode", ""))
+
+    # 3. True ASR track (vssId starting with "a.")
+    vss_asr = [t for t in caption_tracks if (t.get("vssId") or "").startswith("a.")]
+    if vss_asr:
+        return map_yt_lang_to_lingq(vss_asr[0].get("languageCode", ""))
+
+    # 4. General clues: microformat defaultAudioLanguage or script in description
+    micro = (yt.get("microformat") or {}).get("playerMicroformatRenderer") or {}
+    audio_lang = micro.get("defaultAudioLanguage") or details.get("defaultAudioLanguage")
+    if audio_lang:
+        mapped = map_yt_lang_to_lingq(str(audio_lang))
+        if mapped in avail_codes:
+            return mapped
+
+    desc_clue = _detect_script_clue(details.get("shortDescription", ""))
+    if desc_clue and desc_clue in avail_codes:
+        return desc_clue
+
+    # 5. Fallback to first manual (or first available) track
+    return map_yt_lang_to_lingq(sorted_all[0].get("languageCode", ""))
 
 
 def fetch_subtitles_ytdlp(
@@ -753,7 +798,17 @@ def pick_tracks(
     """Select matching caption tracks sorted with manual tracks before ASR."""
     caption_tracks = renderer.get("captionTracks") or []
     if not caption_tracks:
-        return None
+        return None, []
+    sorted_all = sorted(caption_tracks, key=lambda t: t.get("kind") == "asr")
+    if target_lang:
+        norm_target = normalize_lingq_lang(target_lang)
+        matched = [t for t in sorted_all if map_yt_lang_to_lingq(t.get("languageCode", "")) == norm_target]
+        return norm_target, matched
+    detected = detect_language_from_clues(yt or {}, renderer)
+    if not detected:
+        return None, []
+    matched = [t for t in sorted_all if map_yt_lang_to_lingq(t.get("languageCode", "")) == detected]
+    return detected, matched
 
 
 def fetch_subtitles_ytdlp(
