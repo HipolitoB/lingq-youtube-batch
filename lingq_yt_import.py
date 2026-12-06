@@ -378,6 +378,28 @@ def open_in_browser(url: str) -> bool:
         return webbrowser.open(url)
 
 
+NON_LINGQ_FALLBACK_MAP: dict[str, tuple[str, str]] = {
+    "eu": ("es", "Basque -> Spanish"),
+    "gl": ("pt", "Galician -> Portuguese"),
+    "ast": ("es", "Asturian -> Spanish"),
+    "oc": ("fr", "Occitan -> French"),
+    "co": ("it", "Corsican -> Italian"),
+    "scn": ("it", "Sicilian -> Italian"),
+    "yi": ("he", "Yiddish -> Hebrew"),
+    "az": ("tr", "Azerbaijani -> Turkish"),
+    "kk": ("ru", "Kazakh -> Russian"),
+    "uz": ("tr", "Uzbek -> Turkish"),
+}
+
+
+def apply_lingq_fallback(lang: str) -> tuple[str, str | None]:
+    """Map unsupported languages to their closest LingQ language, returning (target_lang, note)."""
+    if lang in NON_LINGQ_FALLBACK_MAP:
+        target, reason = NON_LINGQ_FALLBACK_MAP[lang]
+        return target, f"fallback: {reason}"
+    return lang, None
+
+
 def map_yt_lang_to_lingq(yt_lang: str) -> str:
     """Map a YouTube caption languageCode to LingQ's language code."""
     if yt_lang in {"yue-Hant", "yue-HK", "yue"}:
@@ -1183,7 +1205,8 @@ def process_video(
 
     subs = None
     cookies_browser = getattr(args, "cookies_browser", "brave")
-    if getattr(args, "ytdlp", False):
+    upload_lang, _fallback_note = apply_lingq_fallback(lang)
+    if getattr(args, "ytdlp", True):
         subs = fetch_subtitles_ytdlp(video_id, lang, cookies_browser=cookies_browser)
     if not subs:
         try:
@@ -1193,7 +1216,7 @@ def process_video(
             if not subs:
                 raise
     if not subs:
-        return {"id": video_id, "title": title, "lang": lang, "track": "", "status": "SKIP (empty/invalid subtitles)"}
+        return {"id": video_id, "title": title, "lang": upload_lang, "track": "", "status": "SKIP (empty/invalid subtitles)"}
 
     sub_filename, sub_mime, sub_bytes, track_label = subs
 
@@ -1215,7 +1238,7 @@ def process_video(
     ok, info = upload_to_lingq(
         session=session,
         api_key=api_key,
-        lang=lang,
+        lang=upload_lang,
         video_id=video_id,
         title=title,
         image_url=image_url,
@@ -1227,8 +1250,8 @@ def process_video(
     if ok:
         if args.open:
             open_in_browser(info)
-        return {"id": video_id, "title": title, "lang": lang, "track": track_label, "status": info}
-    return {"id": video_id, "title": title, "lang": lang, "track": track_label, "status": f"ERROR ({info})"}
+        return {"id": video_id, "title": title, "lang": upload_lang, "track": track_label, "status": info}
+    return {"id": video_id, "title": title, "lang": upload_lang, "track": track_label, "status": f"ERROR ({info})"}
 
 
 def load_previous_results(path: Path = RESULTS_FILE) -> dict[str, dict[str, str]]:
@@ -1359,7 +1382,8 @@ def main() -> int:
     parser.add_argument("--tags", help="Comma-separated list of tags.")
     parser.add_argument("--delay", type=float, default=20.0, help="Delay in seconds between videos (default: 20.0).")
     parser.add_argument("--yt-api-key", help="Optional YouTube Data API v3 key (or set YOUTUBE_API_KEY / youtube_api_key.txt).")
-    parser.add_argument("--ytdlp", action="store_true", help="Use yt-dlp with browser cookies as primary subtitle fetcher.")
+    parser.add_argument("--ytdlp", action="store_true", default=True, help="Use yt-dlp with browser cookies as primary subtitle fetcher (default: enabled).")
+    parser.add_argument("--no-ytdlp", action="store_false", dest="ytdlp", help="Disable yt-dlp and use direct timedtext API first.")
     parser.add_argument("--cookies-browser", default="brave", help="Browser for yt-dlp --cookies-from-browser (default: brave; 'none' to disable).")
     parser.add_argument("--open", action="store_true", help="Open each imported lesson in the OS default browser immediately after import.")
     parser.add_argument("--resume", action="store_true", help="Skip videos already imported or marked no-subtitles in results.csv.")

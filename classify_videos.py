@@ -62,8 +62,12 @@ def classify_all(urls: list[str]) -> dict[str, list[dict[str, str]]]:
         title = details.get("title") or f"YouTube {vid}"
         renderer = (yt.get("captions") or {}).get("playerCaptionsTracklistRenderer", {}) or {}
         has_subs = imp.has_subtitles(yt)
-        lang = imp.detect_language_from_clues(yt, renderer) if has_subs else (imp._detect_script_clue(f"{title} {details.get('author', '')}") or "-")
+        raw_lang = imp.detect_language_from_clues(yt, renderer) if has_subs else (imp._detect_script_clue(f"{title} {details.get('author', '')}") or "-")
+        lang, fb_note = imp.apply_lingq_fallback(raw_lang) if raw_lang != "-" else ("-", None)
         music = is_music_video(yt)
+
+        if fb_note:
+            buckets["LANGUAGE_FALLBACK_MAPPINGS"].append({"id": vid, "url": url, "lang": f"{raw_lang}->{lang}", "title": title, "reason": fb_note})
 
         if music:
             buckets["MUSIC_VIDEO"].append({"id": vid, "url": url, "lang": lang or "-", "title": title, "reason": "Music category/clue"})
@@ -80,8 +84,15 @@ def classify_all(urls: list[str]) -> dict[str, list[dict[str, str]]]:
 
 def write_report(buckets: dict[str, list[dict[str, str]]], path: Path = OUT_REPORT) -> None:
     """Write classified_report.txt grouped by error/classification."""
-    lines: list[str] = ["# Classified YouTube Video Report", ""]
-    order = ["MUSIC_VIDEO", "NO_SUBTITLES", "UNAVAILABLE_OR_REMOVED", "FETCH_ERROR", "READY_WITH_SUBTITLES"]
+    lines: list[str] = [
+        "# Classified YouTube Video Report",
+        "",
+        "## LANGUAGE_FALLBACK_POLICY",
+        "Languages without a dedicated LingQ section are mapped to their closest linguistic/geographic LingQ language:",
+        *(f"- {src} -> {dst} ({desc})" for src, (dst, desc) in imp.NON_LINGQ_FALLBACK_MAP.items()),
+        "",
+    ]
+    order = ["LANGUAGE_FALLBACK_MAPPINGS", "MUSIC_VIDEO", "NO_SUBTITLES", "UNAVAILABLE_OR_REMOVED", "FETCH_ERROR", "READY_WITH_SUBTITLES"]
     for key in order:
         items = buckets.get(key, [])
         lines.append(f"## {key} ({len(items)})")
