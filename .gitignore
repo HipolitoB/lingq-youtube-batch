@@ -8,6 +8,7 @@ raw_links.md
 urls.txt
 results.csv
 manual_import_report.txt
+classified_report.txt
 out/
 
 # Python cache
