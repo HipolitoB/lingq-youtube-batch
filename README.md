@@ -5,7 +5,7 @@
 
 OpSec-hardened, `O(1)` streaming YouTube-to-LingQ batch CLI with deterministic title-first language locking, structured `state.jsonl` recovery, and hardcoded YouTube/LingQ rate budgets.
 
-## OpSec & External Data Directory
+## Security & External Data Directory
 
 - **Zero Chromium/DPAPI Decryption:** Never reads Chrome/Brave/Edge `Cookies` databases or Windows DPAPI keys.
 - **Out-of-Repo Data & Secrets:** All runtime files (`state.jsonl`, `results.csv`, `report.md`, `rate_history.json`, `lingq_api_key.txt`, `cookies.txt`) are stored outside the Git repository in:
