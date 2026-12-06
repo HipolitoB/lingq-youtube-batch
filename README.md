@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > **LingQ Paid Membership:** Batch importing requires an active **paid LingQ membership** (free accounts are capped at a small number of imported lessons and will return HTTP `402`/`403`).
 
-OpSec-hardened, `O(1)` streaming YouTube-to-LingQ batch CLI with deterministic title-first language locking, structured `state.jsonl` recovery, and hardcoded YouTube/LingQ rate budgets.
+Security-Hardened, `O(1)` streaming YouTube-to-LingQ batch CLI with deterministic title-first language locking, structured `state.jsonl` recovery, and hardcoded YouTube/LingQ rate budgets.
 
 ## Security & External Data Directory
 
