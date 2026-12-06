@@ -11,6 +11,7 @@ from .models import ErrorCode, ImportResult
 
 LINGQ_IMPORT_URL = "https://www.lingq.com/api/v3/{lang}/lessons/import/"
 LINGQ_LESSONS_URL = "https://www.lingq.com/api/v3/{lang}/lessons/"
+LINGQ_COMPLETE_URL = "https://www.lingq.com/api/v3/{lang}/lessons/{lesson_id}/complete/"
 MIN_LINGQ_POST_DELAY_SEC = 4.0
 LINGQ_REQUEST_TIMEOUT_SEC = 30.0
 MAX_LINGQ_RETRIES = 3
@@ -137,6 +138,78 @@ class LingQClient:
             return ImportResult(
                 success=False,
                 error_code=ErrorCode.ERR_NO_CAPTIONS if resp.status_code == 400 else ErrorCode.ERR_LINGQ_RATE_LIMITED,
+                error_detail=f"HTTP {resp.status_code}: {resp.text[:200]}",
+            )
+
+        return ImportResult(success=False, error_code=ErrorCode.ERR_LINGQ_RATE_LIMITED)
+
+    def complete_lesson(self, lang: str, lesson_id: str, mark_known: bool = False) -> ImportResult:
+        """Mark an imported LingQ lesson as completed via v3 API."""
+        if lang not in SUPPORTED_LINGQ_LANGS:
+            return ImportResult(
+                success=False,
+                error_code=ErrorCode.ERR_UNSUPPORTED_LANG,
+                error_detail=f"Unsupported LingQ language: {lang}",
+            )
+        if not lesson_id or not lesson_id.isdigit():
+            return ImportResult(
+                success=False,
+                error_code=ErrorCode.ERR_INVALID_LESSON_URL,
+                error_detail=f"Invalid lesson_id: {lesson_id!r}",
+            )
+
+        url = LINGQ_COMPLETE_URL.format(lang=lang, lesson_id=lesson_id)
+        payload = {"markKnown": bool(mark_known)}
+
+        for attempt in range(MAX_LINGQ_RETRIES + 1):
+            self._pace_post()
+            try:
+                resp = self.session.post(
+                    url,
+                    headers=self._headers(),
+                    json=payload,
+                    timeout=LINGQ_REQUEST_TIMEOUT_SEC,
+                )
+            except requests.RequestException as exc:
+                if attempt < MAX_LINGQ_RETRIES:
+                    time.sleep(LINGQ_BACKOFF_SCHEDULE_SEC[attempt])
+                    continue
+                return ImportResult(
+                    success=False,
+                    error_code=ErrorCode.ERR_TIMEOUT,
+                    error_detail=str(exc)[:200],
+                )
+
+            if resp.status_code in {401, 402, 403}:
+                raise LingQAuthOrQuotaError(
+                    f"LingQ HTTP {resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
+                )
+
+            if resp.status_code == 404:
+                return ImportResult(
+                    success=False,
+                    error_code=ErrorCode.ERR_LESSON_NOT_FOUND,
+                    error_detail=f"HTTP 404: Lesson {lesson_id} not found",
+                )
+
+            if resp.status_code == 429 or resp.status_code >= 500:
+                if attempt < MAX_LINGQ_RETRIES:
+                    retry_after = resp.headers.get("Retry-After")
+                    delay = float(retry_after) if retry_after and retry_after.isdigit() else LINGQ_BACKOFF_SCHEDULE_SEC[attempt]
+                    time.sleep(delay)
+                    continue
+                return ImportResult(
+                    success=False,
+                    error_code=ErrorCode.ERR_LINGQ_RATE_LIMITED,
+                    error_detail=f"HTTP {resp.status_code}",
+                )
+
+            if 200 <= resp.status_code < 300:
+                return ImportResult(success=True)
+
+            return ImportResult(
+                success=False,
+                error_code=ErrorCode.ERR_LINGQ_RATE_LIMITED,
                 error_detail=f"HTTP {resp.status_code}: {resp.text[:200]}",
             )
 

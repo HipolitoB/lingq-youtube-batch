@@ -22,6 +22,7 @@ class StateStore:
         self.report_md_path = data_dir / "report.md"
         # Compact index: video_id -> (status, retryable)
         self.index: dict[str, tuple[str, bool]] = {}
+        self.completed_ids: set[str] = set()
         self._load_index()
 
     def _load_index(self) -> None:
@@ -37,6 +38,10 @@ class StateStore:
                     vid = obj.get("video_id")
                     if vid:
                         self.index[vid] = (obj.get("status", ""), bool(obj.get("retryable", True)))
+                        if obj.get("completed_at"):
+                            self.completed_ids.add(vid)
+                        else:
+                            self.completed_ids.discard(vid)
                 except json.JSONDecodeError:
                     continue
 
@@ -62,6 +67,10 @@ class StateStore:
             f.flush()
             os.fsync(f.fileno())
         self.index[record.video_id] = (record.status, record.retryable)
+        if record.completed_at:
+            self.completed_ids.add(record.video_id)
+        else:
+            self.completed_ids.discard(record.video_id)
 
     def iter_latest_records(self) -> Iterator[VideoRecord]:
         """Stream deduplicated latest records without holding all in memory."""
@@ -102,6 +111,7 @@ class StateStore:
         """Stream results.csv and report.md from state.jsonl."""
         self.data_dir.mkdir(parents=True, exist_ok=True)
         imported = 0
+        completed = 0
         non_imported = 0
         with (
             self.results_csv_path.open("w", newline="", encoding="utf-8") as cf,
@@ -109,7 +119,7 @@ class StateStore:
         ):
             writer = csv.DictWriter(
                 cf,
-                fieldnames=["id", "title", "lang", "track", "status"],
+                fieldnames=["id", "title", "lang", "track", "status", "completed_at"],
             )
             writer.writeheader()
             rf.write("# LingQ YouTube Batch Report\n\n")
@@ -121,15 +131,19 @@ class StateStore:
                     "lang": rec.target_lingq_lang or rec.detected_lang,
                     "track": rec.extractor_used or rec.subtitle_track_lang,
                     "status": status_val,
+                    "completed_at": rec.completed_at or "",
                 })
                 if rec.status == "IMPORTED":
                     imported += 1
+                    if rec.completed_at:
+                        completed += 1
                 else:
                     non_imported += 1
                     rf.write(
                         f"- `{rec.video_id}` | `{rec.error_code or rec.status}` | "
                         f"lang=`{rec.detected_lang or '-'}` | {rec.url} | {rec.title}\n"
                     )
+            rf.write(f"\n**Summary:** {imported} imported ({completed} completed), {non_imported} non-imported.\n")
         return imported, non_imported
 
     def migrate_results_csv(self, csv_path: Path) -> int:

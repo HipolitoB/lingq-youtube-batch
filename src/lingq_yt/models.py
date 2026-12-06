@@ -20,6 +20,8 @@ class ErrorCode(str, Enum):
     ERR_UNAVAILABLE = "ERR_UNAVAILABLE"
     ERR_UNSUPPORTED_LANG = "ERR_UNSUPPORTED_LANG"
     ERR_LINGQ_AUTH_OR_QUOTA = "ERR_LINGQ_AUTH_OR_QUOTA"
+    ERR_INVALID_LESSON_URL = "ERR_INVALID_LESSON_URL"
+    ERR_LESSON_NOT_FOUND = "ERR_LESSON_NOT_FOUND"
 
     @property
     def retryable(self) -> bool:
@@ -56,6 +58,8 @@ class VideoRecord:
     extractor_used: str = ""
     lingq_lesson_url: str | None = None
     opened_at: str | None = None
+    completed_at: str | None = None
+    completed_mark_known: bool | None = None
     updated_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:

@@ -119,6 +119,89 @@ def test_lingq_private_payload_and_403_halt() -> None:
     assert "lingq-youtube-batch/1.0" in kwargs["headers"]["User-Agent"]
 
 
+def test_complete_lesson_default_and_mark_known_and_403_halt() -> None:
+    mock_sess = MagicMock()
+    ok_resp = MagicMock()
+    ok_resp.status_code = 200
+    mock_sess.post.return_value = ok_resp
+
+    client = LingQClient("test_token_123456", session=mock_sess)
+    res_default = client.complete_lesson("ru", "48183698")
+    assert res_default.success is True
+    args, kwargs = mock_sess.post.call_args
+    assert args[0] == "https://www.lingq.com/api/v3/ru/lessons/48183698/complete/"
+    assert kwargs["json"] == {"markKnown": False}
+
+    # Avoid waiting 4s in unit test
+    client._last_post_ts = 0.0
+    res_known = client.complete_lesson("ru", "48183698", mark_known=True)
+    assert res_known.success is True
+    _, kwargs2 = mock_sess.post.call_args
+    assert kwargs2["json"] == {"markKnown": True}
+
+    err_resp = MagicMock()
+    err_resp.status_code = 401
+    mock_sess.post.return_value = err_resp
+    client._last_post_ts = 0.0
+    with pytest.raises(LingQAuthOrQuotaError):
+        client.complete_lesson("ru", "48183698")
+
+
+def test_cli_complete_idempotency_lang_filter_and_dry_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from lingq_yt.cli import main
+    from lingq_yt.models import VideoRecord
+    from lingq_yt.store import StateStore
+
+    store = StateStore(tmp_path)
+    store.append(VideoRecord(
+        video_id="vid_zh_1",
+        url="https://www.youtube.com/watch?v=vid_zh_1",
+        target_lingq_lang="zh",
+        status="IMPORTED",
+        lingq_lesson_url="https://www.lingq.com/en/learn/zh/web/lesson/111111",
+    ))
+    store.append(VideoRecord(
+        video_id="vid_ru_done",
+        url="https://www.youtube.com/watch?v=vid_ru_done",
+        target_lingq_lang="ru",
+        status="IMPORTED",
+        lingq_lesson_url="https://www.lingq.com/en/learn/ru/web/lesson/222222",
+        completed_at="2026-12-06T19:00:00Z",
+    ))
+    store.append(VideoRecord(
+        video_id="vid_ru_2",
+        url="https://www.youtube.com/watch?v=vid_ru_2",
+        target_lingq_lang="ru",
+        status="IMPORTED",
+        lingq_lesson_url="https://www.lingq.com/en/learn/ru/web/lesson/333333",
+    ))
+
+    called: list[tuple[str, str, bool]] = []
+
+    def fake_complete(self: LingQClient, lang: str, lesson_id: str, mark_known: bool = False):
+        from lingq_yt.models import ImportResult
+        called.append((lang, lesson_id, mark_known))
+        return ImportResult(success=True)
+
+    monkeypatch.setattr(LingQClient, "complete_lesson", fake_complete)
+
+    # Dry-run makes zero network calls
+    rc = main(["--work-dir", str(tmp_path), "complete", "--dry-run"])
+    assert rc == 0
+    assert called == []
+
+    # Filter by --lang zh
+    rc = main(["--work-dir", str(tmp_path), "complete", "--lang", "zh", "--lingq-api-key", "tok_1234567890"])
+    assert rc == 0
+    assert called == [("zh", "111111", False)]
+
+    # Re-running skips already-completed vid_zh_1 and vid_ru_done, completes only vid_ru_2
+    called.clear()
+    rc = main(["--work-dir", str(tmp_path), "complete", "--lingq-api-key", "tok_1234567890"])
+    assert rc == 0
+    assert called == [("ru", "333333", False)]
+
+
 def test_state_store_append_resume_and_compact(tmp_path: Path) -> None:
     store = StateStore(tmp_path)
     r1 = VideoRecord(

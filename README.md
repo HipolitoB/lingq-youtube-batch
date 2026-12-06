@@ -34,6 +34,10 @@ lingq-yt import urls.txt --resume
 # 3. Open imported lessons in capped batches of 10 tabs
 lingq-yt open --max-tabs 10 --browser brave
 
-# 4. Generate results.csv and report.md
+# 4. Mark imported lessons completed (safe default: markKnown=false)
+lingq-yt complete --dry-run
+lingq-yt complete --limit 5
+
+# 5. Generate results.csv and report.md
 lingq-yt report
 ```

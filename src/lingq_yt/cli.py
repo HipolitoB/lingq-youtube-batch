@@ -7,6 +7,7 @@ import concurrent.futures
 import logging
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -292,6 +293,93 @@ def _cmd_report(data_dir: Path) -> int:
     return 0
 
 
+def _cmd_complete(args: argparse.Namespace, data_dir: Path) -> int:
+    if args.mark_known:
+        print(
+            "WARNING: --mark-known is enabled. Remaining unseen blue words in each completed lesson "
+            "will be permanently marked as Known in LingQ.",
+            file=sys.stderr,
+        )
+
+    client: LingQClient | None = None
+    if not args.dry_run:
+        auth = load_auth_config(
+            data_dir=data_dir,
+            auth_mode="none",
+            lingq_api_key=args.lingq_api_key,
+            allow_insecure_local_secrets=args.allow_insecure_local_secrets,
+        )
+        if not auth.lingq_api_key:
+            print("LingQ API key required (set LINGQ_API_KEY or save in external config dir).", file=sys.stderr)
+            return 2
+        client = LingQClient(auth.lingq_api_key, session=requests.Session())
+
+    store = StateStore(data_dir)
+    processed = 0
+    completed_count = 0
+
+    for rec in store.iter_latest_records():
+        if rec.status != "IMPORTED" or not rec.lingq_lesson_url or rec.completed_at:
+            continue
+        lang = rec.target_lingq_lang or rec.detected_lang
+        if args.lang and lang != args.lang:
+            continue
+        if args.video_id and rec.video_id != args.video_id:
+            continue
+        if args.limit is not None and processed >= args.limit:
+            break
+
+        m = re.search(r"/lesson/(\d+)", rec.lingq_lesson_url)
+        if not m:
+            print(f"[{rec.video_id}] ERR_INVALID_LESSON_URL: {rec.lingq_lesson_url}", file=sys.stderr)
+            if not args.dry_run:
+                rec.error_code = ErrorCode.ERR_INVALID_LESSON_URL.value
+                rec.error_detail = f"Could not parse lesson_id from {rec.lingq_lesson_url}"
+                rec.retryable = False
+                store.append(rec)
+            processed += 1
+            continue
+
+        lesson_id = m.group(1)
+        if args.dry_run:
+            print(
+                f"[DRY-RUN] [{rec.video_id}] POST /api/v3/{lang}/lessons/{lesson_id}/complete/ "
+                f"markKnown={bool(args.mark_known)}"
+            )
+            processed += 1
+            continue
+
+        assert client is not None
+        try:
+            res = client.complete_lesson(lang=lang, lesson_id=lesson_id, mark_known=bool(args.mark_known))
+        except LingQAuthOrQuotaError as exc:
+            print(f"HALTING: {exc}", file=sys.stderr)
+            store.export_views()
+            return 2
+
+        if res.success:
+            rec.completed_at = utc_now_iso()
+            rec.completed_mark_known = bool(args.mark_known)
+            store.append(rec)
+            completed_count += 1
+            print(f"[{rec.video_id}] completed ({lang}/lesson/{lesson_id}, markKnown={bool(args.mark_known)})", flush=True)
+        else:
+            rec.error_code = res.error_code.value if res.error_code else None
+            rec.error_detail = res.error_detail
+            rec.retryable = res.error_code.retryable if res.error_code else False
+            store.append(rec)
+            print(f"[{rec.video_id}] {rec.error_code}: {rec.error_detail}", file=sys.stderr)
+
+        processed += 1
+
+    if not args.dry_run:
+        store.export_views()
+        print(f"Completed {completed_count} lesson(s) (processed {processed}).")
+    else:
+        print(f"Dry-run complete: {processed} lesson(s) would be marked completed.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.getLogger().addFilter(RedactingFilter())
     parser = argparse.ArgumentParser(prog="lingq-yt", description="OpSec-hardened YouTube-to-LingQ batch CLI.")
@@ -331,6 +419,15 @@ def main(argv: list[str] | None = None) -> int:
     p_mig = sub.add_parser("migrate", help="Migrate legacy results.csv into state.jsonl.")
     p_mig.add_argument("csv_path")
 
+    p_done = sub.add_parser("complete", help="Mark imported LingQ lessons as completed.")
+    p_done.add_argument("--lang", help="Only complete lessons in this target LingQ language.")
+    p_done.add_argument("--video-id", help="Only complete the lesson for this YouTube video ID.")
+    p_done.add_argument("--mark-known", action="store_true", help="Mark remaining blue words as Known (default: false).")
+    p_done.add_argument("--limit", type=int, help="Maximum number of lessons to complete in this run.")
+    p_done.add_argument("--dry-run", action="store_true", help="Print matching lessons without calling LingQ API.")
+    p_done.add_argument("--lingq-api-key")
+    p_done.add_argument("--allow-insecure-local-secrets", action="store_true")
+
     args = parser.parse_args(argv)
     data_dir = Path(args.work_dir) if args.work_dir else default_data_dir()
 
@@ -350,6 +447,8 @@ def main(argv: list[str] | None = None) -> int:
         n = StateStore(data_dir).migrate_results_csv(Path(args.csv_path))
         print(f"Migrated {n} records.")
         return 0
+    if args.command == "complete":
+        return _cmd_complete(args, data_dir)
     return 0
 
 
