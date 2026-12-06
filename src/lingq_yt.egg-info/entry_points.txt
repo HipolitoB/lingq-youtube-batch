@@ -1,0 +1,2 @@
+[console_scripts]
+lingq-yt = lingq_yt.cli:main
