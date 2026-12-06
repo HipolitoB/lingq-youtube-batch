@@ -13,6 +13,7 @@ LINGQ_IMPORT_URL = "https://www.lingq.com/api/v3/{lang}/lessons/import/"
 LINGQ_LESSONS_URL = "https://www.lingq.com/api/v3/{lang}/lessons/"
 LINGQ_COMPLETE_URL = "https://www.lingq.com/api/v3/{lang}/lessons/{lesson_id}/complete/"
 LINGQ_LESSON_STATS_URL = "https://www.lingq.com/api/v2/{lang}/lesson-stats/{lesson_id}/"
+LINGQ_PROGRESS_URL = "https://www.lingq.com/api/v2/{lang}/progress/{lesson_id}/"
 MIN_LINGQ_POST_DELAY_SEC = 4.0
 LINGQ_REQUEST_TIMEOUT_SEC = 30.0
 MAX_LINGQ_RETRIES = 3
@@ -161,22 +162,27 @@ class LingQClient:
 
         url = LINGQ_COMPLETE_URL.format(lang=lang, lesson_id=lesson_id)
         stats_url = LINGQ_LESSON_STATS_URL.format(lang=lang, lesson_id=lesson_id)
+        progress_url = LINGQ_PROGRESS_URL.format(lang=lang, lesson_id=lesson_id)
         payload = {"markKnown": bool(mark_known)}
 
-        # Increment readTimes first so LingQ counts the lesson as read/completed in stats.
-        try:
-            stats_resp = self.session.patch(
-                stats_url,
-                headers=self._headers(),
-                json={"readTimes": 1.0, "action": "increment", "automatic": False, "app": "Web"},
-                timeout=LINGQ_REQUEST_TIMEOUT_SEC,
-            )
-            if stats_resp.status_code in {401, 402, 403}:
-                raise LingQAuthOrQuotaError(
-                    f"LingQ HTTP {stats_resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
+        # Increment readTimes and readingUsage first so LingQ counts the lesson as read/completed in stats.
+        for pre_method, pre_url, pre_body in (
+            ("patch", stats_url, {"readTimes": 1.0, "action": "increment", "automatic": False, "app": "Web"}),
+            ("post", progress_url, {"readingUsage": 100}),
+        ):
+            try:
+                pre_resp = getattr(self.session, pre_method)(
+                    pre_url,
+                    headers=self._headers(),
+                    json=pre_body,
+                    timeout=LINGQ_REQUEST_TIMEOUT_SEC,
                 )
-        except requests.RequestException:
-            pass
+                if pre_resp.status_code in {401, 402, 403}:
+                    raise LingQAuthOrQuotaError(
+                        f"LingQ HTTP {pre_resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
+                    )
+            except requests.RequestException:
+                pass
 
         for attempt in range(MAX_LINGQ_RETRIES + 1):
             self._pace_post()
