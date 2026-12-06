@@ -1,43 +1,64 @@
 # lingq-yt (`lingq-youtube-batch`)
 
-> [!IMPORTANT]
-> **LingQ Paid Membership:** Batch importing requires an active **paid LingQ membership** (free accounts are capped at a small number of imported lessons and will return HTTP `402`/`403`).
+## About
 
-Security-Hardened, `O(1)` streaming YouTube-to-LingQ batch CLI with deterministic title-first language locking, structured `state.jsonl` recovery, and hardcoded YouTube/LingQ rate budgets.
+`lingq-yt` is a fast, resumable CLI batch importer that extracts YouTube links (including raw YouTube watch-history Markdown pastes), detects each video's native language from its title and script before subtitle selection, imports private lessons into LingQ, opens lessons in paced browser batches, and marks lessons completed in bulk.
 
-## Security & External Data Directory
+> [!NOTE]
+> **Paid LingQ Membership Recommended:** This tool works best with an active **paid LingQ membership**, since free LingQ accounts restrict the number of imported lessons and created LingQs.
 
-- **Zero Chromium/DPAPI Decryption:** Never reads Chrome/Brave/Edge `Cookies` databases or Windows DPAPI keys.
-- **Out-of-Repo Data & Secrets:** All runtime files (`state.jsonl`, `results.csv`, `report.md`, `rate_history.json`, `lingq_api_key.txt`, `cookies.txt`) are stored outside the Git repository in:
-  - Windows: `%APPDATA%\lingq-yt\`
-  - macOS/Linux: `~/.config/lingq-yt/`
-- **Auth Modes:** `none` (default), `cookies-file` (`--cookies-file` for a burner profile's Netscape `cookies.txt`), `firefox-isolated` (`--firefox-profile <name>`).
+## Features
 
-## LingQ API Guidelines
+- **Title-First Language Detection:** Locks native language from title and channel Unicode scripts (`zh`, `ja`, `ko`, `ru`, `he`, `ar`, `el`, and Latin languages) before downloading captions, and routes languages without dedicated LingQ sections (e.g., `eu -> es`, `gl -> pt`) to their closest supported target language.
+- **Low-Memory Resumable Pipeline:** Streams URL lists and watch-history exports line by line into persistent JSONL state with automatic CSV and Markdown audit reports.
+- **Adaptive Pacing & Recovery:** Respects YouTube and LingQ server limits with built-in delays, rate-limit circuit breakers, and smart `--resume` skipping.
+- **Paced Browser Opener & Bulk Completion:** Opens imported lessons in bounded tab batches (`lingq-yt open`) and completes lessons in bulk (`lingq-yt complete`) with safe defaults.
 
-- **Private-only lessons:** All imports force `isProtected=true` and `shared=false`.
-- **Rate pacing:** Minimum `4.0` s spacing between LingQ `POST` requests, `12/hr` and `35/session` YouTube subtitle caps, `25.0` s + random jitter between videos, and immediate halt on HTTP `401`/`402`/`403`.
+## Privacy & Safety
 
-## Installation & Usage
+- **Local & Private by Default:** API keys, input URL lists, and progress logs live in your OS user configuration folder outside the repository so personal watch history and credentials are never committed to Git.
+- **Private LingQ Lessons Only:** Every imported video is created strictly as a private lesson in your own account—never shared to LingQ's public library.
+- **No Browser Credential Extraction:** Runs without reading or decrypting your browser's saved passwords or session databases.
+- **Non-Destructive Completion:** `lingq-yt complete` preserves unknown (blue) words by default (`markKnown: false`) unless you explicitly pass `--mark-known`.
 
-```powershell
-python -m pip install -e .[dev]
+## How to Use
+
+### Installation
+
+```bash
+pip install -e .
 ```
 
+### Configuration
+
+Set your personal `LINGQ_API_KEY` (and optional `YOUTUBE_API_KEY`) as environment variables, or save them in your OS user configuration directory (`%APPDATA%\lingq-yt\` on Windows, `~/.config/lingq-yt/` on macOS/Linux):
+
 ```powershell
-# 1. Extract canonical YouTube URLs from a raw Markdown history dump
+$env:LINGQ_API_KEY = "your-lingq-api-token"
+```
+
+### Workflow Commands
+
+```powershell
+# Extract and deduplicate YouTube URLs from plain text or watch-history Markdown
 lingq-yt extract raw_history.md -o urls.txt
 
-# 2. Import with title-first language locking and rate budgets
+# Classify videos and import private lessons into LingQ
 lingq-yt import urls.txt --resume
 
-# 3. Open imported lessons in capped batches of 10 tabs
+# Open imported lessons in paced browser tab batches
 lingq-yt open --max-tabs 10 --browser brave
 
-# 4. Mark imported lessons completed (safe default: markKnown=false)
+# Preview and mark imported lessons completed (preserves blue words by default)
 lingq-yt complete --dry-run
-lingq-yt complete --limit 5
+lingq-yt complete
+# Add --mark-known to mark remaining unseen words as known, or --force to re-run
+lingq-yt complete --mark-known --force
 
-# 5. Generate results.csv and report.md
+# Export results.csv and report.md
 lingq-yt report
 ```
+
+### LingQ Terms of Use Note
+
+Please use your own personal LingQ API key for private study only, in accordance with LingQ's Terms of Service.
