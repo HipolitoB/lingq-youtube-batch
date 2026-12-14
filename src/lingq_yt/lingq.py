@@ -167,10 +167,29 @@ class LingQClient:
         progress_url = LINGQ_PROGRESS_URL.format(lang=lang, lesson_id=lesson_id)
         payload = {"markKnown": bool(mark_known)}
 
+        # Fetch lessonDuration (seconds) if available so readingUsage reflects full video length.
+        reading_usage: int | float = 100
+        try:
+            dur_resp = self.session.get(
+                stats_url,
+                headers=self._headers(),
+                timeout=LINGQ_REQUEST_TIMEOUT_SEC,
+            )
+            if dur_resp.status_code in {401, 402, 403}:
+                raise LingQAuthOrQuotaError(
+                    f"LingQ HTTP {dur_resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
+                )
+            if isinstance(dur_resp.status_code, int) and 200 <= dur_resp.status_code < 300:
+                dur = (dur_resp.json() or {}).get("lessonDuration")
+                if isinstance(dur, (int, float)) and dur > 0:
+                    reading_usage = dur
+        except requests.RequestException:
+            pass
+
         # Increment readTimes and readingUsage first so LingQ counts the lesson as read/completed in stats.
         for pre_method, pre_url, pre_body in (
             ("patch", stats_url, {"readTimes": 1.0, "action": "increment", "automatic": False, "app": "Web"}),
-            ("post", progress_url, {"readingUsage": 100}),
+            ("post", progress_url, {"readingUsage": reading_usage}),
         ):
             try:
                 pre_resp = getattr(self.session, pre_method)(
