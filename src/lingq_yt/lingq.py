@@ -14,6 +14,8 @@ LINGQ_LESSONS_URL = "https://www.lingq.com/api/v3/{lang}/lessons/"
 LINGQ_COMPLETE_URL = "https://www.lingq.com/api/v3/{lang}/lessons/{lesson_id}/complete/"
 LINGQ_LESSON_STATS_URL = "https://www.lingq.com/api/v2/{lang}/lesson-stats/{lesson_id}/"
 LINGQ_PROGRESS_URL = "https://www.lingq.com/api/v2/{lang}/progress/{lesson_id}/"
+LINGQ_LESSON_WORDS_URL = "https://www.lingq.com/api/v3/{lang}/lessons/{lesson_id}/words/"
+LINGQ_KNOWN_WORDS_URL = "https://www.lingq.com/api/v2/{lang}/known-words/"
 MIN_LINGQ_POST_DELAY_SEC = 4.0
 LINGQ_REQUEST_TIMEOUT_SEC = 30.0
 MAX_LINGQ_RETRIES = 3
@@ -96,6 +98,41 @@ class LingQClient:
             data["collection_title"] = collection_title
 
         files = {"file": (sub_filename, sub_bytes, sub_mime)}
+
+        # If mark_known=True, explicitly mark all non-known words in the lesson via /known-words/.
+        if mark_known:
+            try:
+                words_resp = self.session.get(
+                    LINGQ_LESSON_WORDS_URL.format(lang=lang, lesson_id=lesson_id),
+                    headers=self._headers(),
+                    timeout=LINGQ_REQUEST_TIMEOUT_SEC,
+                )
+                if words_resp.status_code in {401, 402, 403}:
+                    raise LingQAuthOrQuotaError(
+                        f"LingQ HTTP {words_resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
+                    )
+                if 200 <= words_resp.status_code < 300:
+                    words_map = (words_resp.json() or {}).get("words") or {}
+                    if isinstance(words_map, dict):
+                        word_ids = [
+                            int(wid)
+                            for wid, winfo in words_map.items()
+                            if str(wid).isdigit() and isinstance(winfo, dict) and winfo.get("status") != "known"
+                        ]
+                        known_url = LINGQ_KNOWN_WORDS_URL.format(lang=lang)
+                        for i in range(0, len(word_ids), 200):
+                            kw_resp = self.session.post(
+                                known_url,
+                                headers=self._headers(),
+                                json={"words": word_ids[i : i + 200], "content_id": int(lesson_id)},
+                                timeout=LINGQ_REQUEST_TIMEOUT_SEC,
+                            )
+                            if kw_resp.status_code in {401, 402, 403}:
+                                raise LingQAuthOrQuotaError(
+                                    f"LingQ HTTP {kw_resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
+                                )
+            except requests.RequestException:
+                pass
 
         for attempt in range(MAX_LINGQ_RETRIES + 1):
             self._pace_post()
@@ -181,6 +218,41 @@ class LingQClient:
                     raise LingQAuthOrQuotaError(
                         f"LingQ HTTP {pre_resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
                     )
+            except requests.RequestException:
+                pass
+
+        # If mark_known=True, explicitly mark all non-known words in the lesson via /known-words/.
+        if mark_known:
+            try:
+                words_resp = self.session.get(
+                    LINGQ_LESSON_WORDS_URL.format(lang=lang, lesson_id=lesson_id),
+                    headers=self._headers(),
+                    timeout=LINGQ_REQUEST_TIMEOUT_SEC,
+                )
+                if words_resp.status_code in {401, 402, 403}:
+                    raise LingQAuthOrQuotaError(
+                        f"LingQ HTTP {words_resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
+                    )
+                if 200 <= words_resp.status_code < 300:
+                    words_map = (words_resp.json() or {}).get("words") or {}
+                    if isinstance(words_map, dict):
+                        word_ids = [
+                            int(wid)
+                            for wid, winfo in words_map.items()
+                            if str(wid).isdigit() and isinstance(winfo, dict) and winfo.get("status") != "known"
+                        ]
+                        known_url = LINGQ_KNOWN_WORDS_URL.format(lang=lang)
+                        for i in range(0, len(word_ids), 200):
+                            kw_resp = self.session.post(
+                                known_url,
+                                headers=self._headers(),
+                                json={"words": word_ids[i : i + 200], "content_id": int(lesson_id)},
+                                timeout=LINGQ_REQUEST_TIMEOUT_SEC,
+                            )
+                            if kw_resp.status_code in {401, 402, 403}:
+                                raise LingQAuthOrQuotaError(
+                                    f"LingQ HTTP {kw_resp.status_code}: Completing lessons requires an active paid LingQ membership and valid API key."
+                                )
             except requests.RequestException:
                 pass
 
