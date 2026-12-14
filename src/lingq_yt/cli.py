@@ -431,6 +431,9 @@ def main(argv: list[str] | None = None) -> int:
     p_done.add_argument("--lingq-api-key")
     p_done.add_argument("--allow-insecure-local-secrets", action="store_true")
 
+    p_ui = sub.add_parser("ui", help="Start the local vanilla JS .txt -> LingQ batch importer UI.")
+    p_ui.add_argument("--port", type=int, default=8787)
+
     args = parser.parse_args(argv)
     data_dir = Path(args.work_dir) if args.work_dir else default_data_dir()
 
@@ -452,6 +455,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "complete":
         return _cmd_complete(args, data_dir)
+    if args.command == "ui":
+        from .web_ui import serve_ui
+
+        serve_ui(port=args.port)
+        return 0
     return 0
 
 

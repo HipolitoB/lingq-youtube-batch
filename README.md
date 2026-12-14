@@ -7,6 +7,10 @@
 > [!NOTE]
 > **Paid LingQ Membership Recommended:** This tool works best with an active **paid LingQ membership**, since free LingQ accounts restrict the number of imported lessons and created LingQs.
 
+## Web UI Preview
+
+![lingq-yt Batch .txt Importer Web UI](assets/web-ui-preview.png)
+
 ## Features
 
 - **Title-First Language Detection:** Locks native language from title and channel Unicode scripts (`zh`, `ja`, `ko`, `ru`, `he`, `ar`, `el`, and Latin languages) before downloading captions, and routes languages without dedicated LingQ sections (e.g., `eu -> es`, `gl -> pt`) to their closest supported target language.
@@ -40,6 +44,9 @@ $env:LINGQ_API_KEY = "your-lingq-api-token"
 ### Workflow Commands
 
 ```powershell
+# Launch the local JavaScript .txt -> LingQ Batch Importer UI (http://127.0.0.1:8787/)
+lingq-yt ui --port 8787
+
 # Extract and deduplicate YouTube URLs from plain text or watch-history Markdown
 lingq-yt extract raw_history.md -o urls.txt
 

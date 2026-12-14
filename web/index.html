@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>lingq-yt — Batch .txt Importer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="container">
+    <header class="top-bar">
+      <div>
+        <h1>lingq-yt · Batch .txt Importer</h1>
+        <p class="subtitle">Local CORS-free proxy for chunking and importing .txt reading files into LingQ.</p>
+      </div>
+      <div class="known-box">
+        <button id="btn-known" class="btn btn-secondary" type="button">Check Known Words</button>
+        <span id="known-output" class="meta">Ready</span>
+      </div>
+    </header>
+
+    <section class="card controls-grid">
+      <label>Language Code
+        <select id="lang-select">
+          <option value="he">Hebrew (he)</option>
+          <option value="ja">Japanese (ja)</option>
+          <option value="zh">Chinese Simpl. (zh)</option>
+          <option value="ko">Korean (ko)</option>
+          <option value="ru">Russian (ru)</option>
+          <option value="el">Greek (el)</option>
+          <option value="es">Spanish (es)</option>
+          <option value="en">English (en)</option>
+          <option value="fr">French (fr)</option>
+          <option value="it">Italian (it)</option>
+        </select>
+      </label>
+      <label>Collection / Course ID (optional)
+        <input id="collection-id" type="number" placeholder="e.g. 123456">
+      </label>
+      <label>Max Chars / Part (<span id="chunk-label">12000</span>)
+        <input id="chunk-size" type="range" min="2000" max="25000" step="1000" value="12000">
+      </label>
+      <label class="inline-check">
+        <input id="strip-timestamps" type="checkbox" checked> Strip timestamps
+      </label>
+      <label class="inline-check">
+        <input id="dry-run" type="checkbox" checked> Dry-run preview (no upload)
+      </label>
+    </section>
+
+    <section id="dropzone" class="card dropzone">
+      <p>Drag &amp; drop <code>.txt</code> files here, or <label class="link-btn">browse files<input id="file-input" type="file" multiple accept=".txt" hidden></label></p>
+      <div class="paste-row">
+        <input id="paste-title" type="text" placeholder="Quick paste title (e.g. Daf Yomi Berakhot 2a)">
+        <textarea id="paste-text" rows="3" placeholder="Or paste raw .txt text here..."></textarea>
+        <button id="btn-add-paste" class="btn btn-secondary" type="button">Add Pasted Text to Queue</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="queue-header">
+        <h2>Import Queue</h2>
+        <div class="queue-actions">
+          <button id="btn-run-queue" class="btn btn-primary" type="button">Run Queue</button>
+          <button id="btn-export-log" class="btn btn-secondary" type="button">Export JSON Log</button>
+        </div>
+      </div>
+      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+      <table class="queue-table">
+        <thead>
+          <tr><th>Title</th><th>Lang</th><th>Chars</th><th>Status</th><th>Action</th></tr>
+        </thead>
+        <tbody id="queue-body"></tbody>
+      </table>
+    </section>
+  </main>
+  <script src="app.js" defer></script>
+</body>
+</html>
