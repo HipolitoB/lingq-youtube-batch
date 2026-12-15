@@ -11,6 +11,9 @@ manual_import_report.txt
 classified_report.txt
 out/
 
-# Python cache
+# Python cache & packaging artifacts
 __pycache__/
 *.pyc
+build/
+dist/
+*.spec
