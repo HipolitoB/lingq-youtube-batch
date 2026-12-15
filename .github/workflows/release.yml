@@ -22,7 +22,7 @@ jobs:
           pip install -e . pyinstaller
       - name: Build lingq-yt.exe
         run: |
-          pyinstaller --onefile --name lingq-yt --paths src --add-data "web;web" src/lingq_yt/cli.py
+          pyinstaller --onefile --name lingq-yt --paths src --add-data "web;web" src/lingq_yt/__main__.py
       - name: Upload Release Asset
         uses: softprops/action-gh-release@v2
         with:
