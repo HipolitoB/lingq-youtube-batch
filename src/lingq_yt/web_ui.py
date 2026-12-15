@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,7 +18,8 @@ from .language import detect_title_language
 from .lingq import SUPPORTED_LINGQ_LANGS, LingQAuthOrQuotaError, LingQClient
 from .text_chunker import chunk_text, preprocess_text
 
-WEB_DIR = Path(__file__).resolve().parent.parent.parent / "web"
+_BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent))
+WEB_DIR = _BASE_DIR / "web"
 LINGQ_KNOWN_WORDS_URL = "https://www.lingq.com/api/v2/{lang}/known-words/"
 
 
