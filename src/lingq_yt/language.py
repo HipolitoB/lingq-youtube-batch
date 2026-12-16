@@ -106,6 +106,13 @@ def detect_title_language(
     combined = f"{title} {channel}".strip()
     if not combined:
         return None
+    if "disventure camp" in combined.lower():
+        return LanguageLock(
+            detected_lang="pt",
+            target_lingq_lang="pt",
+            confidence="high",
+            reason="title_rule:disventure_camp->pt",
+        )
 
     c = _count_scripts(combined)
     non_ascii = c["kana"] + c["hangul"] + c["han"] + c["cyrillic"] + c["hebrew"] + c["arabic"] + c["greek"]
