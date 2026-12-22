@@ -109,6 +109,8 @@ def fetch_subtitles_ytdlp(
             sub_langs_for(lang),
             "--sub-format",
             "ttml/vtt/srt",
+            "--extractor-args",
+            "youtube:player_client=android,web",
             "--no-warnings",
             "-o",
             out_tpl,
