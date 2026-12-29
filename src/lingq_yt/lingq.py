@@ -55,6 +55,16 @@ class LingQClient:
             time.sleep(MIN_LINGQ_POST_DELAY_SEC - elapsed)
         self._last_post_ts = time.monotonic()
 
+    @staticmethod
+    def _retry_delay(resp: requests.Response, attempt: int) -> float:
+        retry_after = resp.headers.get("Retry-After")
+        if retry_after:
+            try:
+                return max(1.0, min(float(retry_after), 300.0))
+            except ValueError:
+                pass
+        return float(LINGQ_BACKOFF_SCHEDULE_SEC[attempt])
+
     def import_lesson(
         self,
         lang: str,
@@ -126,7 +136,7 @@ class LingQClient:
 
             if resp.status_code == 429 or resp.status_code >= 500:
                 if attempt < MAX_LINGQ_RETRIES:
-                    time.sleep(LINGQ_BACKOFF_SCHEDULE_SEC[attempt])
+                    time.sleep(self._retry_delay(resp, attempt))
                     continue
                 return ImportResult(
                     success=False,
@@ -141,7 +151,7 @@ class LingQClient:
 
             return ImportResult(
                 success=False,
-                error_code=ErrorCode.ERR_NO_CAPTIONS if resp.status_code == 400 else ErrorCode.ERR_LINGQ_RATE_LIMITED,
+                error_code=ErrorCode.ERR_LINGQ_BAD_REQUEST if resp.status_code == 400 else ErrorCode.ERR_LINGQ_RATE_LIMITED,
                 error_detail=f"HTTP {resp.status_code}: {resp.text[:200]}",
             )
 
@@ -192,6 +202,7 @@ class LingQClient:
             ("post", progress_url, {"readingUsage": reading_usage}),
         ):
             try:
+                self._pace_post()
                 pre_resp = getattr(self.session, pre_method)(
                     pre_url,
                     headers=self._headers(),
@@ -227,6 +238,7 @@ class LingQClient:
                         ]
                         known_url = LINGQ_KNOWN_WORDS_URL.format(lang=lang)
                         for i in range(0, len(word_ids), 200):
+                            self._pace_post()
                             kw_resp = self.session.post(
                                 known_url,
                                 headers=self._headers(),
@@ -273,9 +285,7 @@ class LingQClient:
 
             if resp.status_code == 429 or resp.status_code >= 500:
                 if attempt < MAX_LINGQ_RETRIES:
-                    retry_after = resp.headers.get("Retry-After")
-                    delay = float(retry_after) if retry_after and retry_after.isdigit() else LINGQ_BACKOFF_SCHEDULE_SEC[attempt]
-                    time.sleep(delay)
+                    time.sleep(self._retry_delay(resp, attempt))
                     continue
                 return ImportResult(
                     success=False,

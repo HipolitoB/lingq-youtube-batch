@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 MIN_INTER_VIDEO_DELAY_SEC = 25.0
+METADATA_DELAY_RANGE_SEC = (2.5, 5.5)
 JITTER_RANGE_SEC = (3.0, 11.0)
 MAX_SUBTITLE_REQ_PER_HOUR = 12
 MAX_SUBTITLE_REQ_PER_SESSION = 35
@@ -22,7 +23,7 @@ class RateBudgetExceeded(Exception):
     """Raised when hourly or session YouTube subtitle budget is reached."""
 
 
-class CircuitBreakerOpen(Exception):
+class CircuitBreakerOpen(RateBudgetExceeded):
     """Raised when consecutive HTTP 429s trigger the 15-minute cooldown."""
 
 
@@ -34,6 +35,7 @@ class RateGuard:
         self.min_delay = max(float(min_delay), MIN_INTER_VIDEO_DELAY_SEC)
         self.session_requests = 0
         self.consecutive_429 = 0
+        self.cooldown_until = 0.0
         self.timestamps: list[float] = self._load()
 
     def _load(self) -> list[float]:
@@ -42,19 +44,34 @@ class RateGuard:
         try:
             data = json.loads(self.history_path.read_text(encoding="utf-8"))
             cutoff = time.time() - 3600.0
-            return [float(t) for t in data if float(t) >= cutoff]
+            if isinstance(data, dict):
+                self.cooldown_until = float(data.get("cooldown_until") or 0.0)
+                raw_ts = data.get("timestamps") or []
+                return [float(t) for t in raw_ts if float(t) >= cutoff]
+            if isinstance(data, list):
+                return [float(t) for t in data if float(t) >= cutoff]
+            return []
         except (OSError, ValueError, TypeError):
             return []
 
     def _save(self) -> None:
-        cutoff = time.time() - 3600.0
+        now = time.time()
+        cutoff = now - 3600.0
         self.timestamps = [t for t in self.timestamps if t >= cutoff]
+        if self.cooldown_until <= now:
+            self.cooldown_until = 0.0
         self.history_path.parent.mkdir(parents=True, exist_ok=True)
-        self.history_path.write_text(json.dumps(self.timestamps), encoding="utf-8")
+        payload = {"timestamps": self.timestamps, "cooldown_until": self.cooldown_until}
+        self.history_path.write_text(json.dumps(payload), encoding="utf-8")
 
     def check_budget(self) -> None:
-        """Raise RateBudgetExceeded if hourly or session limits are reached."""
+        """Raise RateBudgetExceeded if cooldown, hourly, or session limits are active."""
         now = time.time()
+        if self.cooldown_until > now:
+            remaining = max(1, int(self.cooldown_until - now))
+            raise CircuitBreakerOpen(
+                f"YouTube cooldown active ({remaining}s remaining). Resume later."
+            )
         cutoff = now - 3600.0
         self.timestamps = [t for t in self.timestamps if t >= cutoff]
         if len(self.timestamps) >= MAX_SUBTITLE_REQ_PER_HOUR:
@@ -66,6 +83,10 @@ class RateGuard:
                 f"Session subtitle cap reached ({MAX_SUBTITLE_REQ_PER_SESSION}/session)."
             )
 
+    def record_youtube_ok(self) -> None:
+        """Reset consecutive 429 counter after any successful YouTube response."""
+        self.consecutive_429 = 0
+
     def record_request(self) -> None:
         self.timestamps.append(time.time())
         self.session_requests += 1
@@ -75,9 +96,16 @@ class RateGuard:
     def record_429(self) -> None:
         self.consecutive_429 += 1
         if self.consecutive_429 >= MAX_CONSECUTIVE_429:
+            self.cooldown_until = time.time() + COOLDOWN_ON_429_SEC
+            self._save()
             raise CircuitBreakerOpen(
                 f"Hit {self.consecutive_429} consecutive HTTP 429s; cooling down for {COOLDOWN_ON_429_SEC}s."
             )
+
+    def wait_between_metadata_checks(self) -> float:
+        total = random.uniform(*METADATA_DELAY_RANGE_SEC)
+        time.sleep(total)
+        return total
 
     def wait_between_videos(self) -> float:
         jitter = random.uniform(*JITTER_RANGE_SEC)

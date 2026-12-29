@@ -121,6 +121,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.retryable = True
             store.append(rec)
             processed += 1
+            guard.wait_between_metadata_checks()
             continue
         except RateLimited429:
             rec.status = "ERROR"
@@ -133,7 +134,10 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 print(redact_text(str(cb)), flush=True)
                 return EXIT_CODE_RATE_BUDGET
             processed += 1
+            guard.wait_between_videos()
             continue
+
+        guard.record_youtube_ok()
 
         details = yt.get("videoDetails") or {}
         play = yt.get("playabilityStatus") or {}
@@ -144,6 +148,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.retryable = False
             store.append(rec)
             processed += 1
+            guard.wait_between_metadata_checks()
             continue
 
         rec.title = details.get("title") or ""
@@ -154,6 +159,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.retryable = False
             store.append(rec)
             processed += 1
+            guard.wait_between_metadata_checks()
             continue
 
         renderer = (yt.get("captions") or {}).get("playerCaptionsTracklistRenderer", {}) or {}
@@ -164,6 +170,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.retryable = False
             store.append(rec)
             processed += 1
+            guard.wait_between_metadata_checks()
             continue
 
         lock = resolve_language_for_player(yt, args.lang)
@@ -173,6 +180,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.retryable = False
             store.append(rec)
             processed += 1
+            guard.wait_between_metadata_checks()
             continue
 
         rec.detected_lang = lock.detected_lang
@@ -188,6 +196,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.retryable = True
             store.append(rec)
             processed += 1
+            guard.wait_between_metadata_checks()
             continue
 
         rec.subtitle_track_lang = found_track or lock.detected_lang
@@ -205,6 +214,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 print(redact_text(str(cb)), flush=True)
                 return EXIT_CODE_RATE_BUDGET
             processed += 1
+            guard.wait_between_videos()
             continue
         except SubtitleFetchError as exc:
             guard.record_request()
@@ -214,6 +224,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.retryable = True
             store.append(rec)
             processed += 1
+            guard.wait_between_videos()
             continue
 
         if not subs:
@@ -223,6 +234,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.retryable = True
             store.append(rec)
             processed += 1
+            guard.wait_between_videos()
             continue
 
         sub_name, sub_mime, sub_bytes, extractor = subs

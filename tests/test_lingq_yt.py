@@ -285,3 +285,76 @@ def test_caption_tracks_fallback_and_recheck_errors(tmp_path: Path, monkeypatch)
     assert _detect_js_runtime() == "node"
     monkeypatch.setattr("shutil.which", lambda name: None)
     assert _detect_js_runtime() is None
+
+
+def test_rate_guard_reset_and_persisted_cooldown(tmp_path: Path) -> None:
+    hist = tmp_path / "rate_history.json"
+    guard = RateGuard(hist)
+    guard.record_429()
+    assert guard.consecutive_429 == 1
+    guard.record_youtube_ok()
+    assert guard.consecutive_429 == 0
+    guard.record_429()
+    assert guard.consecutive_429 == 1
+
+    with pytest.raises(CircuitBreakerOpen):
+        guard.record_429()
+
+    reloaded = RateGuard(hist)
+    with pytest.raises(CircuitBreakerOpen):
+        reloaded.check_budget()
+
+
+def test_innertube_429_ytdlp_fallback_and_lingq_hardening(monkeypatch) -> None:
+    from unittest.mock import MagicMock
+    from lingq_yt.lingq import LingQClient
+    from lingq_yt.youtube import fetch_player_info
+
+    sess = MagicMock()
+    resp_429 = MagicMock()
+    resp_429.status_code = 429
+    resp_429.text = "Too Many Requests"
+    sess.post.return_value = resp_429
+
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    monkeypatch.setattr(
+        "lingq_yt.youtube.fetch_player_info_ytdlp",
+        lambda vid: {"playabilityStatus": {"status": "OK"}, "videoDetails": {"title": f"Title {vid}"}},
+    )
+    info = fetch_player_info(sess, "abc123def45")
+    assert info["videoDetails"]["title"] == "Title abc123def45"
+
+    # LingQ HTTP 400 -> ERR_LINGQ_BAD_REQUEST (not ERR_NO_CAPTIONS)
+    lingq_sess = MagicMock()
+    bad_resp = MagicMock()
+    bad_resp.status_code = 400
+    bad_resp.text = "Invalid field"
+    lingq_sess.post.return_value = bad_resp
+    client = LingQClient("test-key", session=lingq_sess)
+    res = client.import_lesson("en", "abc123def45", "Test", None, "subs.vtt", "text/vtt", b"WEBVTT")
+    assert not res.success
+    assert res.error_code == ErrorCode.ERR_LINGQ_BAD_REQUEST
+
+    # complete_lesson paces pre-completion PATCH/POST/known-words calls
+    pace_calls = 0
+    monkeypatch.setattr(client, "_pace_post", lambda: (_ for _ in ()).throw(StopIteration()) if False else None)
+
+    def _count_pace() -> None:
+        nonlocal pace_calls
+        pace_calls += 1
+
+    monkeypatch.setattr(client, "_pace_post", _count_pace)
+    get_resp = MagicMock()
+    get_resp.status_code = 200
+    get_resp.json.side_effect = [{"lessonDuration": 60}, {"words": {"101": {"status": "new"}}}]
+    lingq_sess.get.return_value = get_resp
+
+    ok_resp = MagicMock()
+    ok_resp.status_code = 200
+    ok_resp.json.return_value = {"nextLesson": 999}
+    lingq_sess.patch.return_value = ok_resp
+    lingq_sess.post.return_value = ok_resp
+
+    comp = client.complete_lesson("en", "12345", mark_known=True)
+    assert comp.success
+    assert pace_calls == 4  # patch stats + post progress + post known-words + post complete

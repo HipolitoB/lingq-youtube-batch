@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,54 @@ def _detect_js_runtime() -> str | None:
     return None
 
 
+def fetch_player_info_ytdlp(video_id: str) -> dict[str, Any]:
+    """Fallback metadata/captions lookup via yt-dlp --dump-single-json."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "yt_dlp",
+        "--dump-single-json",
+        "--skip-download",
+        "--no-warnings",
+    ]
+    js_runtime = _detect_js_runtime()
+    if js_runtime:
+        cmd.extend(["--js-runtimes", js_runtime])
+    cmd.append(f"https://www.youtube.com/watch?v={video_id}")
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC)
+    if proc.returncode != 0:
+        err_low = (proc.stderr or "").lower()
+        if "429" in err_low or "too many requests" in err_low:
+            raise RateLimited429("yt-dlp metadata fallback hit HTTP 429")
+        return {
+            "playabilityStatus": {"status": "ERROR", "reason": (proc.stderr or "yt-dlp failed")[:200]},
+        }
+    info = json.loads(proc.stdout or "{}")
+    tracks: list[dict[str, Any]] = []
+    for code in (info.get("subtitles") or {}).keys():
+        tracks.append({"languageCode": code})
+    for code in (info.get("automatic_captions") or {}).keys():
+        tracks.append({"languageCode": code, "kind": "asr"})
+    thumbs = [{"url": info["thumbnail"]}] if info.get("thumbnail") else []
+    categories = info.get("categories") or []
+    return {
+        "playabilityStatus": {"status": "OK"},
+        "videoDetails": {
+            "title": info.get("title") or "",
+            "author": info.get("uploader") or info.get("channel") or "",
+            "thumbnail": {"thumbnails": thumbs},
+        },
+        "microformat": {
+            "playerMicroformatRenderer": {
+                "category": categories[0] if categories else "",
+                "defaultAudioLanguage": info.get("language") or "",
+            }
+        },
+        "captions": {"playerCaptionsTracklistRenderer": {"captionTracks": tracks}},
+    }
+
+
 def fetch_player_info(session: requests.Session, video_id: str) -> dict[str, Any]:
     """Fetch videoDetails and captionTracks from YouTube InnerTube ANDROID client."""
     payload = {
@@ -61,7 +111,8 @@ def fetch_player_info(session: requests.Session, video_id: str) -> dict[str, Any
     }
     resp = session.post(INNERTUBE_URL, headers=INNERTUBE_HEADERS, json=payload, timeout=20)
     if resp.status_code == 429 or "<title>Sorry...</title>" in resp.text:
-        raise RateLimited429("YouTube player endpoint returned HTTP 429")
+        time.sleep(2.0)
+        return fetch_player_info_ytdlp(video_id)
     resp.raise_for_status()
     return resp.json()
 
