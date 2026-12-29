@@ -115,9 +115,10 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
                 yt = pool.submit(fetch_player_info, session, vid).result(timeout=PER_VIDEO_HARD_TIMEOUT_SEC)
-        except concurrent.futures.TimeoutError:
+        except (concurrent.futures.TimeoutError, requests.RequestException) as exc:
             rec.status = "ERROR"
             rec.error_code = ErrorCode.ERR_TIMEOUT.value
+            rec.error_detail = str(exc)[:200] if isinstance(exc, requests.RequestException) else None
             rec.retryable = True
             store.append(rec)
             processed += 1

@@ -109,7 +109,17 @@ def fetch_player_info(session: requests.Session, video_id: str) -> dict[str, Any
         "videoId": video_id,
         "context": {"client": {"clientName": "ANDROID", "clientVersion": "20.10.38"}},
     }
-    resp = session.post(INNERTUBE_URL, headers=INNERTUBE_HEADERS, json=payload, timeout=20)
+    resp: requests.Response | None = None
+    for attempt in range(2):
+        try:
+            resp = session.post(INNERTUBE_URL, headers=INNERTUBE_HEADERS, json=payload, timeout=20)
+            break
+        except requests.RequestException:
+            if attempt == 0:
+                time.sleep(1.5)
+                continue
+            return fetch_player_info_ytdlp(video_id)
+    assert resp is not None
     if resp.status_code == 429 or "<title>Sorry...</title>" in resp.text:
         time.sleep(2.0)
         return fetch_player_info_ytdlp(video_id)

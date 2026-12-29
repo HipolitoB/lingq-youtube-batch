@@ -324,6 +324,16 @@ def test_innertube_429_ytdlp_fallback_and_lingq_hardening(monkeypatch) -> None:
     info = fetch_player_info(sess, "abc123def45")
     assert info["videoDetails"]["title"] == "Title abc123def45"
 
+    # Transient ConnectionError (e.g. RemoteDisconnected) retries once then succeeds
+    import requests as _req
+    ok_yt = MagicMock()
+    ok_yt.status_code = 200
+    ok_yt.text = "{}"
+    ok_yt.json.return_value = {"playabilityStatus": {"status": "OK"}, "videoDetails": {"title": "Recovered"}}
+    sess.post.side_effect = [_req.ConnectionError("RemoteDisconnected"), ok_yt]
+    info2 = fetch_player_info(sess, "abc123def45")
+    assert info2["videoDetails"]["title"] == "Recovered"
+
     # LingQ HTTP 400 -> ERR_LINGQ_BAD_REQUEST (not ERR_NO_CAPTIONS)
     lingq_sess = MagicMock()
     bad_resp = MagicMock()
