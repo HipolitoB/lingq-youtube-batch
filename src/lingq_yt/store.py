@@ -45,14 +45,16 @@ class StateStore:
                 except json.JSONDecodeError:
                     continue
 
-    def should_skip_on_resume(self, video_id: str) -> bool:
-        """Skip IMPORTED and non-retryable records; retry retryable=True records."""
+    def should_skip_on_resume(self, video_id: str, recheck_errors: bool = False) -> bool:
+        """Skip IMPORTED and non-retryable records (unless recheck_errors=True)."""
         entry = self.index.get(video_id)
         if not entry:
             return False
         status, retryable = entry
         if status == "IMPORTED":
             return True
+        if recheck_errors:
+            return False
         return not retryable
 
     def append(self, record: VideoRecord) -> None:

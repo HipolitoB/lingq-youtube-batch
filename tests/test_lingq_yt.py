@@ -240,3 +240,48 @@ def test_state_store_append_resume_and_compact(tmp_path: Path) -> None:
     assert store.compact() == 2
     imp, non_imp = store.export_views()
     assert (imp, non_imp) == (1, 1)
+
+
+def test_caption_tracks_fallback_and_recheck_errors(tmp_path: Path, monkeypatch) -> None:
+    from lingq_yt.youtube import _detect_js_runtime, resolve_language_for_player
+
+    yt = {
+        "videoDetails": {"title": "hair cut", "author": "Unknown"},
+        "captions": {
+            "playerCaptionsTracklistRenderer": {
+                "captionTracks": [
+                    {"languageCode": "es", "kind": "asr"},
+                    {"languageCode": "en"},
+                ]
+            }
+        },
+    }
+    lock = resolve_language_for_player(yt)
+    assert lock is not None
+    assert lock.detected_lang == "en"
+    assert lock.target_lingq_lang == "en"
+    assert lock.confidence == "low"
+    assert lock.reason == "captionTracks=en"
+
+    assert ErrorCode.ERR_SUBTITLE_FETCH_FAILED.retryable is True
+
+    store = StateStore(tmp_path)
+    store.append(VideoRecord(video_id="imp1", url="https://www.youtube.com/watch?v=imp1", status="IMPORTED", retryable=False))
+    store.append(
+        VideoRecord(
+            video_id="skip1",
+            url="https://www.youtube.com/watch?v=skip1",
+            status="SKIPPED",
+            error_code=ErrorCode.ERR_NO_CAPTIONS.value,
+            retryable=False,
+        )
+    )
+    assert store.should_skip_on_resume("imp1") is True
+    assert store.should_skip_on_resume("skip1") is True
+    assert store.should_skip_on_resume("imp1", recheck_errors=True) is True
+    assert store.should_skip_on_resume("skip1", recheck_errors=True) is False
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/node" if name == "node" else None)
+    assert _detect_js_runtime() == "node"
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert _detect_js_runtime() is None

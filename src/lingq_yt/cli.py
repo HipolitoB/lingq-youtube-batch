@@ -32,6 +32,7 @@ from .security import RedactingFilter, redact_text
 from .store import StateStore
 from .youtube import (
     RateLimited429,
+    SubtitleFetchError,
     check_track_mismatch,
     fetch_player_info,
     fetch_subtitles_ytdlp,
@@ -99,7 +100,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
         vid = parse_video_id(url)
         if not vid:
             continue
-        if args.resume and store.should_skip_on_resume(vid):
+        if args.resume and store.should_skip_on_resume(vid, recheck_errors=getattr(args, "recheck_errors", False)):
             continue
         if args.max_videos is not None and processed >= args.max_videos:
             break
@@ -205,11 +206,21 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 return EXIT_CODE_RATE_BUDGET
             processed += 1
             continue
+        except SubtitleFetchError as exc:
+            guard.record_request()
+            rec.status = "ERROR"
+            rec.error_code = ErrorCode.ERR_SUBTITLE_FETCH_FAILED.value
+            rec.error_detail = str(exc)
+            rec.retryable = True
+            store.append(rec)
+            processed += 1
+            continue
 
         if not subs:
-            rec.status = "SKIPPED"
-            rec.error_code = ErrorCode.ERR_NO_CAPTIONS.value
-            rec.retryable = False
+            rec.status = "ERROR"
+            rec.error_code = ErrorCode.ERR_SUBTITLE_FETCH_FAILED.value
+            rec.error_detail = "yt-dlp produced no subtitle file"
+            rec.retryable = True
             store.append(rec)
             processed += 1
             continue
@@ -402,6 +413,11 @@ def main(argv: list[str] | None = None) -> int:
     p_imp.add_argument("--delay", type=float, default=MIN_INTER_VIDEO_DELAY_SEC)
     p_imp.add_argument("--max", type=int, dest="max_videos")
     p_imp.add_argument("--resume", action="store_true")
+    p_imp.add_argument(
+        "--recheck-errors",
+        action="store_true",
+        help="With --resume, retry previously skipped/errored non-imported videos.",
+    )
     p_imp.add_argument("--dry-run", action="store_true")
     p_imp.add_argument("--auth-mode", default="none", choices=["none", "cookies-file", "firefox-isolated"])
     p_imp.add_argument("--cookies-file")

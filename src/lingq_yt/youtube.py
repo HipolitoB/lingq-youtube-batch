@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,14 @@ from typing import Any
 import requests
 
 from .auth import AuthConfig, AuthMode
-from .language import LanguageLock, detect_title_language, map_yt_lang_to_lingq
+from .language import (
+    NON_LINGQ_FALLBACK_MAP,
+    LanguageLock,
+    apply_lingq_fallback,
+    detect_title_language,
+    map_yt_lang_to_lingq,
+)
+from .lingq import SUPPORTED_LINGQ_LANGS
 from .models import ErrorCode
 from .rate_guard import SUBPROCESS_TIMEOUT_SEC
 
@@ -31,6 +39,18 @@ _MUSIC_TITLE_RE = re.compile(
 
 class RateLimited429(Exception):
     """Raised when YouTube returns HTTP 429."""
+
+
+class SubtitleFetchError(Exception):
+    """Raised when yt-dlp fails to fetch subtitles despite tracks existing."""
+
+
+def _detect_js_runtime() -> str | None:
+    """Return the first available JS runtime name supported by yt-dlp."""
+    for runtime in ("deno", "node", "bun"):
+        if shutil.which(runtime):
+            return runtime
+    return None
 
 
 def fetch_player_info(session: requests.Session, video_id: str) -> dict[str, Any]:
@@ -109,8 +129,6 @@ def fetch_subtitles_ytdlp(
             sub_langs_for(lang),
             "--sub-format",
             "ttml/vtt/srt",
-            "--extractor-args",
-            "youtube:player_client=android,web",
             "--no-warnings",
             "-o",
             out_tpl,
@@ -119,6 +137,9 @@ def fetch_subtitles_ytdlp(
             cmd.extend(["--cookies", str(auth.cookies_file)])
         elif auth.mode == AuthMode.FIREFOX_ISOLATED and auth.firefox_profile:
             cmd.extend(["--cookies-from-browser", f"firefox:{auth.firefox_profile}"])
+        js_runtime = _detect_js_runtime()
+        if js_runtime:
+            cmd.extend(["--js-runtimes", js_runtime])
         cmd.append(yt_url)
 
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC)
@@ -126,7 +147,8 @@ def fetch_subtitles_ytdlp(
             err_low = (proc.stderr or "").lower()
             if "429" in err_low or "too many requests" in err_low:
                 raise RateLimited429("yt-dlp hit HTTP 429")
-            return None
+            detail = (proc.stderr or proc.stdout or f"yt-dlp exited {proc.returncode}").strip()
+            raise SubtitleFetchError(detail[:300])
 
         for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
             files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
@@ -149,8 +171,27 @@ def resolve_language_for_player(yt: dict[str, Any], forced_lang: str | None = No
     details = yt.get("videoDetails") or {}
     micro = (yt.get("microformat") or {}).get("playerMicroformatRenderer") or {}
     default_audio = micro.get("defaultAudioLanguage") or details.get("defaultAudioLanguage")
-    return detect_title_language(
+    lock = detect_title_language(
         title=details.get("title") or "",
         channel=details.get("author") or "",
         default_audio_lang=default_audio,
     )
+    if lock:
+        return lock
+
+    # Fallback to captionTracks when title/channel lacks enough signal.
+    tracks = ((yt.get("captions") or {}).get("playerCaptionsTracklistRenderer", {}) or {}).get("captionTracks") or []
+    ordered = sorted(tracks, key=lambda t: 1 if t.get("kind") == "asr" else 0)
+    for track in ordered:
+        raw_code = track.get("languageCode") or ""
+        mapped = map_yt_lang_to_lingq(raw_code)
+        if mapped in SUPPORTED_LINGQ_LANGS or mapped in NON_LINGQ_FALLBACK_MAP:
+            target, fb = apply_lingq_fallback(mapped)
+            return LanguageLock(
+                detected_lang=mapped,
+                target_lingq_lang=target,
+                confidence="low",
+                reason=f"captionTracks={raw_code}",
+                fallback_note=fb,
+            )
+    return None
