@@ -70,7 +70,10 @@ def fetch_player_info_ytdlp(video_id: str) -> dict[str, Any]:
         cmd.extend(["--js-runtimes", js_runtime])
     cmd.append(f"https://www.youtube.com/watch?v={video_id}")
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired:
+        return {"playabilityStatus": {"status": "ERROR", "reason": "yt-dlp metadata timed out"}}
     if proc.returncode != 0:
         err_low = (proc.stderr or "").lower()
         if "429" in err_low or "too many requests" in err_low:
@@ -203,7 +206,10 @@ def fetch_subtitles_ytdlp(
             cmd.extend(["--js-runtimes", js_runtime])
         cmd.append(yt_url)
 
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBPROCESS_TIMEOUT_SEC)
+        except subprocess.TimeoutExpired:
+            raise SubtitleFetchError(f"yt-dlp timed out after {SUBPROCESS_TIMEOUT_SEC}s")
         if proc.returncode != 0:
             err_low = (proc.stderr or "").lower()
             if "429" in err_low or "too many requests" in err_low:

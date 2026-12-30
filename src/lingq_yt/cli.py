@@ -96,6 +96,9 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
     client = LingQClient(auth.lingq_api_key, session=session) if auth.lingq_api_key else None
 
     processed = 0
+    imported_count = 0
+    skipped_count = 0
+    error_count = 0
     for url in iter_youtube_urls(args.inputs):
         vid = parse_video_id(url)
         if not vid:
@@ -121,6 +124,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_detail = str(exc)[:200] if isinstance(exc, requests.RequestException) else None
             rec.retryable = True
             store.append(rec)
+            error_count += 1
+            print(f"[{vid}] ERROR: {rec.error_code}", flush=True)
             processed += 1
             guard.wait_between_metadata_checks()
             continue
@@ -129,6 +134,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_code = ErrorCode.ERR_RATE_LIMITED_429.value
             rec.retryable = True
             store.append(rec)
+            error_count += 1
+            print(f"[{vid}] ERROR: {rec.error_code}", flush=True)
             try:
                 guard.record_429()
             except CircuitBreakerOpen as cb:
@@ -148,6 +155,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_detail = play.get("reason") or play.get("status")
             rec.retryable = False
             store.append(rec)
+            skipped_count += 1
+            print(f"[{vid}] SKIPPED: {rec.error_code}", flush=True)
             processed += 1
             guard.wait_between_metadata_checks()
             continue
@@ -159,6 +168,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_code = ErrorCode.ERR_MUSIC_VIDEO.value
             rec.retryable = False
             store.append(rec)
+            skipped_count += 1
+            print(f"[{vid}] SKIPPED: {rec.error_code}", flush=True)
             processed += 1
             guard.wait_between_metadata_checks()
             continue
@@ -170,6 +181,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_code = ErrorCode.ERR_NO_CAPTIONS.value
             rec.retryable = False
             store.append(rec)
+            skipped_count += 1
+            print(f"[{vid}] SKIPPED: {rec.error_code}", flush=True)
             processed += 1
             guard.wait_between_metadata_checks()
             continue
@@ -180,6 +193,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_code = ErrorCode.ERR_UNSUPPORTED_LANG.value
             rec.retryable = False
             store.append(rec)
+            skipped_count += 1
+            print(f"[{vid}] SKIPPED: {rec.error_code}", flush=True)
             processed += 1
             guard.wait_between_metadata_checks()
             continue
@@ -196,6 +211,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.subtitle_track_lang = found_track or ""
             rec.retryable = True
             store.append(rec)
+            error_count += 1
+            print(f"[{vid}] ERROR: {rec.error_code} ({rec.detected_lang} vs {rec.subtitle_track_lang})", flush=True)
             processed += 1
             guard.wait_between_metadata_checks()
             continue
@@ -209,6 +226,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_code = ErrorCode.ERR_RATE_LIMITED_429.value
             rec.retryable = True
             store.append(rec)
+            error_count += 1
+            print(f"[{vid}] ERROR: {rec.error_code}", flush=True)
             try:
                 guard.record_429()
             except CircuitBreakerOpen as cb:
@@ -224,6 +243,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_detail = str(exc)
             rec.retryable = True
             store.append(rec)
+            error_count += 1
+            print(f"[{vid}] ERROR: {rec.error_code}", flush=True)
             processed += 1
             guard.wait_between_videos()
             continue
@@ -234,6 +255,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             rec.error_detail = "yt-dlp produced no subtitle file"
             rec.retryable = True
             store.append(rec)
+            error_count += 1
+            print(f"[{vid}] ERROR: {rec.error_code}", flush=True)
             processed += 1
             guard.wait_between_videos()
             continue
@@ -278,6 +301,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 rec.lingq_lesson_url = res.lesson_url
                 rec.retryable = False
                 store.append(rec)
+                imported_count += 1
                 print(f"[{vid}] {rec.target_lingq_lang} -> {res.lesson_url}", flush=True)
             else:
                 rec.status = "ERROR"
@@ -285,11 +309,14 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 rec.error_detail = res.error_detail
                 rec.retryable = res.error_code.retryable if res.error_code else True
                 store.append(rec)
+                error_count += 1
+                print(f"[{vid}] ERROR: {rec.error_code}", flush=True)
 
         processed += 1
         guard.wait_between_videos()
 
     store.export_views()
+    print(f"Done: {imported_count} imported, {skipped_count} skipped, {error_count} error(s) (processed {processed}).", flush=True)
     return 0
 
 
