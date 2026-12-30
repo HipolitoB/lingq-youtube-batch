@@ -1,5 +1,7 @@
 # lingq-yt (`lingq-youtube-batch`)
 
+[![CI](https://github.com/HipolitoB/lingq-youtube-batch/actions/workflows/ci.yml/badge.svg)](https://github.com/HipolitoB/lingq-youtube-batch/actions/workflows/ci.yml)
+
 ## About
 
 `lingq-yt` is a fast, resumable CLI batch importer that extracts YouTube links (including raw YouTube watch-history Markdown pastes), detects each video's native language from its title and script before subtitle selection, imports private lessons into LingQ, opens lessons in paced browser batches, and marks lessons completed in bulk.
