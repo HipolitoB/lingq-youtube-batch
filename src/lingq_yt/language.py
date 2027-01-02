@@ -102,8 +102,10 @@ def detect_title_language(
     channel: str = "",
     default_audio_lang: str | None = None,
 ) -> LanguageLock | None:
-    """Phase A: Pre-fetch native language lock from title + channel script ratios and Latin clues."""
-    combined = f"{title} {channel}".strip()
+    """Phase A: Pre-fetch native language lock from title script ratios and Latin clues."""
+    title_clean = title.strip()
+    channel_clean = channel.strip()
+    combined = f"{title_clean} {channel_clean}".strip()
     if not combined:
         return None
     if "disventure camp" in combined.lower():
@@ -114,64 +116,82 @@ def detect_title_language(
             reason="title_rule:disventure_camp->pt",
         )
 
-    c = _count_scripts(combined)
-    non_ascii = c["kana"] + c["hangul"] + c["han"] + c["cyrillic"] + c["hebrew"] + c["arabic"] + c["greek"]
-    total_letters = non_ascii + c["ascii_alpha"]
+    def _detect_script_lock(text: str, conf: str, src: str) -> LanguageLock | None:
+        c = _count_scripts(text)
+        non_ascii = c["kana"] + c["hangul"] + c["han"] + c["cyrillic"] + c["hebrew"] + c["arabic"] + c["greek"]
+        total_letters = non_ascii + c["ascii_alpha"]
+        if total_letters > 0 and (non_ascii / total_letters >= 0.25 or non_ascii >= 3):
+            ratio = non_ascii / max(total_letters, 1)
+            if c["kana"] > 0:
+                lang, label = "ja", "kana"
+            elif c["hangul"] > 0:
+                lang, label = "ko", "hangul"
+            elif c["han"] > 0:
+                lang, label = "zh", "cjk_han"
+            elif c["cyrillic"] > 0:
+                lang = "uk" if re.search(r"[єіїґЄІЇҐ]", text) else "ru"
+                label = "cyrillic"
+            elif c["hebrew"] > 0:
+                lang, label = "he", "hebrew"
+            elif c["arabic"] > 0:
+                lang, label = "ar", "arabic"
+            else:
+                lang, label = "el", "greek"
+            target, fb = apply_lingq_fallback(lang)
+            return LanguageLock(
+                detected_lang=lang,
+                target_lingq_lang=target,
+                confidence=conf,
+                reason=f"{label}_ratio={ratio:.2f} ({src})",
+                fallback_note=fb,
+            )
+        return None
 
-    if total_letters > 0 and (non_ascii / total_letters >= 0.25 or non_ascii >= 3):
-        ratio = non_ascii / max(total_letters, 1)
-        if c["kana"] > 0:
-            lang, label = "ja", "kana"
-        elif c["hangul"] > 0:
-            lang, label = "ko", "hangul"
-        elif c["han"] > 0:
-            lang, label = "zh", "cjk_han"
-        elif c["cyrillic"] > 0:
-            lang = "uk" if re.search(r"[єіїґЄІЇҐ]", combined) else "ru"
-            label = "cyrillic"
-        elif c["hebrew"] > 0:
-            lang, label = "he", "hebrew"
-        elif c["arabic"] > 0:
-            lang, label = "ar", "arabic"
-        else:
-            lang, label = "el", "greek"
-        target, fb = apply_lingq_fallback(lang)
-        return LanguageLock(
-            detected_lang=lang,
-            target_lingq_lang=target,
-            confidence="high",
-            reason=f"{label}_ratio={ratio:.2f} (title)",
-            fallback_note=fb,
-        )
+    t_counts = _count_scripts(title_clean)
+    t_total = sum(t_counts.values())
+    if title_clean:
+        title_lock = _detect_script_lock(title_clean, "high", "title")
+        if title_lock:
+            return title_lock
+    if t_total == 0 and channel_clean:
+        chan_lock = _detect_script_lock(channel_clean, "medium", "channel")
+        if chan_lock:
+            return chan_lock
 
-    # Latin-script scoring: diacritics + stopwords + defaultAudioLanguage
-    scores: dict[str, int] = {k: 0 for k in _STOPWORDS}
-    scores.update({"pl": 0, "cs": 0, "ro": 0, "tr": 0, "eu": 0, "gl": 0})
-    if re.search(r"[łŁąęźż]", combined):
-        scores["pl"] += 4
-    if re.search(r"[řěůŘĚŮ]", combined):
-        scores["cs"] += 4
-    if re.search(r"[ğışİĞİŞ]", combined):
-        scores["tr"] += 4
-    if re.search(r"[șțȘȚ]", combined):
-        scores["ro"] += 4
-    if "ß" in combined:
-        scores["de"] += 4
-    if re.search(r"[ñÑ¿¡]", combined):
-        scores["es"] += 3
-    if re.search(r"[ãõÃÕ]", combined):
-        scores["pt"] += 3
+    # Latin-script scoring: diacritics + stopwords + defaultAudioLanguage (title first)
+    def _score_latin(text: str) -> dict[str, int]:
+        sc: dict[str, int] = {k: 0 for k in _STOPWORDS}
+        sc.update({"pl": 0, "cs": 0, "ro": 0, "tr": 0, "eu": 0, "gl": 0})
+        if re.search(r"[łŁąęźż]", text):
+            sc["pl"] += 4
+        if re.search(r"[řěůŘĚŮ]", text):
+            sc["cs"] += 4
+        if re.search(r"[ğışİĞİŞ]", text):
+            sc["tr"] += 4
+        if re.search(r"[șțȘȚ]", text):
+            sc["ro"] += 4
+        if "ß" in text:
+            sc["de"] += 4
+        if re.search(r"[ñÑ¿¡]", text):
+            sc["es"] += 3
+        if re.search(r"[ãõÃÕ]", text):
+            sc["pt"] += 3
 
-    words = set(re.findall(r"[a-zA-ZÀ-ÿ]+", combined.lower()))
-    for lang, sw in _STOPWORDS.items():
-        scores[lang] = scores.get(lang, 0) + len(words & sw)
+        words = set(re.findall(r"[a-zA-ZÀ-ÿ]+", text.lower()))
+        for lang, sw in _STOPWORDS.items():
+            sc[lang] = sc.get(lang, 0) + len(words & sw)
 
-    if default_audio_lang:
-        mapped = map_yt_lang_to_lingq(default_audio_lang)
-        if mapped in scores:
-            scores[mapped] += 3
+        if default_audio_lang:
+            mapped = map_yt_lang_to_lingq(default_audio_lang)
+            if mapped in sc:
+                sc[mapped] += 3
+        return sc
 
+    scores = _score_latin(title_clean or combined)
     best_lang = max(scores, key=lambda k: scores[k])
+    if scores[best_lang] < 2 and channel_clean and title_clean:
+        scores = _score_latin(combined)
+        best_lang = max(scores, key=lambda k: scores[k])
     if scores[best_lang] >= 2:
         target, fb = apply_lingq_fallback(best_lang)
         return LanguageLock(

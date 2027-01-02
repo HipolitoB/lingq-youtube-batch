@@ -11,6 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 import requests
 
@@ -63,6 +64,10 @@ def fetch_player_info_ytdlp(video_id: str) -> dict[str, Any]:
         "yt_dlp",
         "--dump-single-json",
         "--skip-download",
+        "--retries",
+        "1",
+        "--extractor-retries",
+        "1",
         "--no-warnings",
     ]
     js_runtime = _detect_js_runtime()
@@ -173,6 +178,80 @@ def check_track_mismatch(
     return False, (avail[0] if avail else None)
 
 
+def _with_timedtext_fmt(base_url: str, fmt: str) -> str:
+    """Rewrite timedtext baseUrl with the requested fmt and strip xosf."""
+    full_url = urljoin("https://www.youtube.com", base_url)
+    parts = urlsplit(full_url)
+    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in {"fmt", "xosf"}]
+    params.append(("fmt", fmt))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), parts.fragment))
+
+
+def _is_valid_subtitle_payload(ext: str, raw: bytes) -> bool:
+    """Validate subtitle bytes match the declared extension and contain cues."""
+    if not raw or not raw.strip():
+        return False
+    text = raw.decode("utf-8", errors="replace").lstrip("\ufeff \t\r\n")
+    low = text[:512].lower()
+    if low.startswith(("<!doctype html", "<html", "<timedtext", "<transcript", "{")):
+        return False
+    if ext == "vtt":
+        return text.startswith("WEBVTT") and "-->" in text
+    if ext == "ttml":
+        if "<timedtext" in low or "<transcript" in low:
+            return False
+        has_tt = low.startswith("<tt") or (low.startswith("<?xml") and "<tt" in low)
+        return has_tt and ("<p " in text or "<p>" in text)
+    if ext == "srt":
+        return "-->" in text
+    return False
+
+
+def _bound_subtitle_bytes(ext: str, raw: bytes) -> bytes | None:
+    """Bound subtitle bytes safely without corrupting XML or UTF-8."""
+    if len(raw) <= MAX_SUBTITLE_BYTES:
+        return raw
+    if ext == "ttml":
+        return None
+    text = raw[:MAX_SUBTITLE_BYTES].decode("utf-8", errors="ignore")
+    cut = text.rfind("\n\n")
+    if cut > 0:
+        text = text[:cut]
+    return text.encode("utf-8")
+
+
+def fetch_subtitles_direct(
+    session: requests.Session,
+    caption_tracks: list[dict[str, Any]],
+    lang: str,
+) -> tuple[str, str, bytes, str] | None:
+    """Download subtitles directly from InnerTube captionTracks baseUrl before yt-dlp."""
+    candidates: list[dict[str, Any]] = []
+    for track in caption_tracks:
+        mapped = map_yt_lang_to_lingq(track.get("languageCode", ""))
+        if mapped == lang or (lang == "zh" and mapped in {"zh-t", "hk"}):
+            if track.get("baseUrl"):
+                candidates.append(track)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda t: 1 if t.get("kind") == "asr" else 0)
+    for cand in candidates:
+        base_url = cand["baseUrl"]
+        for fmt, ext, mime in (("vtt", "vtt", "text/vtt"), ("ttml", "ttml", "application/ttml+xml")):
+            url = _with_timedtext_fmt(base_url, fmt)
+            try:
+                resp = session.get(url, headers={"User-Agent": INNERTUBE_HEADERS["User-Agent"]}, timeout=20)
+            except requests.RequestException:
+                continue
+            if resp.status_code == 429 or "<title>Sorry...</title>" in resp.text:
+                raise RateLimited429("YouTube timedtext baseUrl returned HTTP 429")
+            if 200 <= resp.status_code < 300 and _is_valid_subtitle_payload(ext, resp.content):
+                bounded = _bound_subtitle_bytes(ext, resp.content)
+                if bounded:
+                    return (f"subs.{ext}", mime, bounded, f"innertube:direct:{ext}")
+    return None
+
+
 def fetch_subtitles_ytdlp(
     video_id: str,
     lang: str,
@@ -193,6 +272,14 @@ def fetch_subtitles_ytdlp(
             sub_langs_for(lang),
             "--sub-format",
             "ttml/vtt/srt",
+            "--sleep-requests",
+            "2",
+            "--sleep-subtitles",
+            "3",
+            "--retries",
+            "1",
+            "--extractor-retries",
+            "1",
             "--no-warnings",
             "-o",
             out_tpl,
@@ -220,9 +307,11 @@ def fetch_subtitles_ytdlp(
         for ext, mime in (("ttml", "application/ttml+xml"), ("vtt", "text/vtt"), ("srt", "application/x-subrip")):
             files = list(Path(tmpdir).glob(f"{video_id}*.{ext}"))
             if files:
-                raw = files[0].read_bytes()[:MAX_SUBTITLE_BYTES]
-                if raw.strip():
-                    return (f"subs.{ext}", mime, raw, f"ytdlp:{auth.mode.value}:{ext}")
+                raw = files[0].read_bytes()
+                if _is_valid_subtitle_payload(ext, raw):
+                    bounded = _bound_subtitle_bytes(ext, raw)
+                    if bounded:
+                        return (f"subs.{ext}", mime, bounded, f"ytdlp:{auth.mode.value}:{ext}")
     return None
 
 

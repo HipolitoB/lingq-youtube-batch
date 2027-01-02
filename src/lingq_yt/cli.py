@@ -35,6 +35,7 @@ from .youtube import (
     SubtitleFetchError,
     check_track_mismatch,
     fetch_player_info,
+    fetch_subtitles_direct,
     fetch_subtitles_ytdlp,
     is_music_video,
     resolve_language_for_player,
@@ -112,6 +113,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
             guard.check_budget()
         except RateBudgetExceeded as exc:
             print(redact_text(str(exc)), flush=True)
+            store.export_views()
             return EXIT_CODE_RATE_BUDGET
 
         rec = VideoRecord(video_id=vid, url=url, attempts=1)
@@ -140,12 +142,11 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 guard.record_429()
             except CircuitBreakerOpen as cb:
                 print(redact_text(str(cb)), flush=True)
+                store.export_views()
                 return EXIT_CODE_RATE_BUDGET
             processed += 1
             guard.wait_between_videos()
             continue
-
-        guard.record_youtube_ok()
 
         details = yt.get("videoDetails") or {}
         play = yt.get("playabilityStatus") or {}
@@ -219,7 +220,9 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
 
         rec.subtitle_track_lang = found_track or lock.detected_lang
         try:
-            subs = fetch_subtitles_ytdlp(vid, rec.subtitle_track_lang, auth)
+            subs = fetch_subtitles_direct(session, tracks, rec.subtitle_track_lang)
+            if not subs:
+                subs = fetch_subtitles_ytdlp(vid, rec.subtitle_track_lang, auth)
             guard.record_request()
         except RateLimited429:
             rec.status = "ERROR"
@@ -232,6 +235,7 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 guard.record_429()
             except CircuitBreakerOpen as cb:
                 print(redact_text(str(cb)), flush=True)
+                store.export_views()
                 return EXIT_CODE_RATE_BUDGET
             processed += 1
             guard.wait_between_videos()
@@ -293,16 +297,61 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 rec.error_detail = str(exc)
                 rec.retryable = False
                 store.append(rec)
+                store.export_views()
                 print(redact_text(str(exc)), file=sys.stderr)
                 return 4
+
+            if (
+                not res.success
+                and res.error_code == ErrorCode.ERR_LINGQ_BAD_REQUEST
+                and rec.extractor_used.startswith("innertube:direct:")
+            ):
+                try:
+                    fb_subs = fetch_subtitles_ytdlp(vid, rec.subtitle_track_lang, auth)
+                except (RateLimited429, SubtitleFetchError):
+                    fb_subs = None
+                if fb_subs:
+                    sub_name, sub_mime, sub_bytes, extractor = fb_subs
+                    rec.extractor_used = extractor
+                    res = client.import_lesson(
+                        lang=rec.target_lingq_lang,
+                        video_id=vid,
+                        title=rec.title,
+                        image_url=img,
+                        sub_filename=sub_name,
+                        sub_mime=sub_mime,
+                        sub_bytes=sub_bytes,
+                        collection=args.course,
+                        collection_title=args.course_title,
+                        level=args.level,
+                        tags=args.tags,
+                    )
 
             if res.success:
                 rec.status = "IMPORTED"
                 rec.lingq_lesson_url = res.lesson_url
                 rec.retryable = False
+                if getattr(args, "complete", False) and rec.lingq_lesson_url:
+                    m_lid = re.search(r"/lesson/(\d+)", rec.lingq_lesson_url)
+                    if m_lid:
+                        try:
+                            comp_res = client.complete_lesson(
+                                lang=rec.target_lingq_lang,
+                                lesson_id=m_lid.group(1),
+                                mark_known=bool(getattr(args, "mark_known", False)),
+                            )
+                            if comp_res.success:
+                                rec.completed_at = utc_now_iso()
+                                rec.completed_mark_known = bool(getattr(args, "mark_known", False))
+                        except LingQAuthOrQuotaError as exc:
+                            store.append(rec)
+                            store.export_views()
+                            print(redact_text(str(exc)), file=sys.stderr)
+                            return 4
                 store.append(rec)
                 imported_count += 1
-                print(f"[{vid}] {rec.target_lingq_lang} -> {res.lesson_url}", flush=True)
+                comp_tag = " [COMPLETED]" if rec.completed_at else ""
+                print(f"[{vid}] {rec.target_lingq_lang} -> {res.lesson_url}{comp_tag}", flush=True)
             else:
                 rec.status = "ERROR"
                 rec.error_code = res.error_code.value if res.error_code else None
@@ -310,7 +359,8 @@ def _cmd_import(args: argparse.Namespace, data_dir: Path) -> int:
                 rec.retryable = res.error_code.retryable if res.error_code else True
                 store.append(rec)
                 error_count += 1
-                print(f"[{vid}] ERROR: {rec.error_code}", flush=True)
+                detail = f" ({redact_text(rec.error_detail).splitlines()[0][:200]})" if rec.error_detail else ""
+                print(f"[{vid}] ERROR: {rec.error_code}{detail}", flush=True)
 
         processed += 1
         guard.wait_between_videos()
@@ -457,6 +507,16 @@ def main(argv: list[str] | None = None) -> int:
         "--recheck-errors",
         action="store_true",
         help="With --resume, retry previously skipped/errored non-imported videos.",
+    )
+    p_imp.add_argument(
+        "--complete",
+        action="store_true",
+        help="Automatically mark each newly imported lesson as completed.",
+    )
+    p_imp.add_argument(
+        "--mark-known",
+        action="store_true",
+        help="With --complete, also mark unseen blue words as Known in LingQ.",
     )
     p_imp.add_argument("--dry-run", action="store_true")
     p_imp.add_argument("--auth-mode", default="none", choices=["none", "cookies-file", "firefox-isolated"])

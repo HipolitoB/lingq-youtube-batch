@@ -368,3 +368,109 @@ def test_innertube_429_ytdlp_fallback_and_lingq_hardening(monkeypatch) -> None:
     comp = client.complete_lesson("en", "12345", mark_known=True)
     assert comp.success
     assert pace_calls == 4  # patch stats + post progress + post known-words + post complete
+
+
+def test_channel_han_does_not_override_latin_title_and_direct_subs(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+    from lingq_yt.youtube import fetch_subtitles_direct, resolve_language_for_player
+
+    # Channel "anava 太郎伏天" must not lock Spanish/Latin titles as Chinese ("zh")
+    yt_es = {
+        "videoDetails": {
+            "title": "Nadie: el cumple de un nene en 2015 por alguna razon:",
+            "author": "anava 太郎伏天",
+        },
+        "captions": {"playerCaptionsTracklistRenderer": {"captionTracks": [{"languageCode": "es"}]}},
+    }
+    lock_es = resolve_language_for_player(yt_es)
+    assert lock_es is not None
+    assert lock_es.detected_lang == "es"
+
+    yt_lat = {
+        "videoDetails": {"title": "criminal mambo uma musume", "author": "anava 太郎伏天"},
+        "captions": {"playerCaptionsTracklistRenderer": {"captionTracks": [{"languageCode": "es"}]}},
+    }
+    lock_lat = resolve_language_for_player(yt_lat)
+    assert lock_lat is not None
+    assert lock_lat.detected_lang == "es"
+
+    # Direct captionTracks baseUrl fetch succeeds without yt-dlp
+    sess = MagicMock()
+    vtt_resp = MagicMock()
+    vtt_resp.status_code = 200
+    vtt_resp.text = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHola"
+    vtt_resp.content = vtt_resp.text.encode("utf-8")
+    sess.get.return_value = vtt_resp
+    sub = fetch_subtitles_direct(sess, [{"languageCode": "es", "baseUrl": "https://www.youtube.com/api/timedtext?v=123"}], "es")
+    assert sub is not None
+    assert sub[0] == "subs.vtt"
+    assert sub[3] == "innertube:direct:vtt"
+
+    # Persisted consecutive_429 survives RateGuard reload
+    hist = tmp_path / "rate_history.json"
+    g1 = RateGuard(hist)
+    g1.record_429()
+    g2 = RateGuard(hist)
+    assert g2.consecutive_429 == 1
+    with pytest.raises(CircuitBreakerOpen):
+        g2.record_429()
+
+    # Future timestamps from system clock skew do not lock the 12/hr budget
+    future_hist = tmp_path / "future_rate_history.json"
+    future_ts = [time.time() + 86400.0 for _ in range(12)]
+    future_hist.write_text(json.dumps({"timestamps": future_ts, "cooldown_until": time.time() + 86400.0}), encoding="utf-8")
+    g3 = RateGuard(future_hist)
+    assert g3.timestamps == []
+    assert g3.cooldown_until == 0.0
+    g3.check_budget()
+
+
+def test_direct_subs_rewrites_fmt_and_rejects_invalid_payloads() -> None:
+    from unittest.mock import MagicMock
+    from lingq_yt.youtube import _with_timedtext_fmt, fetch_subtitles_direct
+
+    rewritten = _with_timedtext_fmt(
+        "https://www.youtube.com/api/timedtext?v=123&fmt=srv3&xosf=1&lang=es",
+        "vtt",
+    )
+    assert "fmt=vtt" in rewritten
+    assert "srv3" not in rewritten
+    assert "xosf" not in rewritten
+
+    # Rejects srv3 XML and header-only VTT, accepts valid TTML fallthrough
+    sess = MagicMock()
+    srv3_resp = MagicMock()
+    srv3_resp.status_code = 200
+    srv3_resp.text = '<?xml version="1.0"?><timedtext format="3"><body><p>hi</p></body></timedtext>'
+    srv3_resp.content = srv3_resp.text.encode("utf-8")
+
+    ttml_resp = MagicMock()
+    ttml_resp.status_code = 200
+    ttml_resp.text = '<?xml version="1.0"?><tt><body><div><p begin="0s">Hola</p></div></body></tt>'
+    ttml_resp.content = ttml_resp.text.encode("utf-8")
+
+    sess.get.side_effect = [srv3_resp, ttml_resp]
+    sub = fetch_subtitles_direct(
+        sess,
+        [{"languageCode": "es", "baseUrl": "https://www.youtube.com/api/timedtext?v=123&fmt=srv3&xosf=1"}],
+        "es",
+    )
+    assert sub is not None
+    assert sub[0] == "subs.ttml"
+    assert sub[3] == "innertube:direct:ttml"
+
+    # Header-only VTT and HTML both rejected -> returns None
+    hdr_only = MagicMock()
+    hdr_only.status_code = 200
+    hdr_only.text = "WEBVTT\nKind: captions\n\n"
+    hdr_only.content = hdr_only.text.encode("utf-8")
+    html_resp = MagicMock()
+    html_resp.status_code = 200
+    html_resp.text = "<html><body>Consent</body></html>"
+    html_resp.content = html_resp.text.encode("utf-8")
+    sess.get.side_effect = [hdr_only, html_resp]
+    assert fetch_subtitles_direct(
+        sess,
+        [{"languageCode": "es", "baseUrl": "https://www.youtube.com/api/timedtext?v=123&fmt=srv3"}],
+        "es",
+    ) is None

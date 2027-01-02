@@ -43,13 +43,17 @@ class RateGuard:
             return []
         try:
             data = json.loads(self.history_path.read_text(encoding="utf-8"))
-            cutoff = time.time() - 3600.0
+            now = time.time()
+            cutoff = now - 3600.0
+            max_valid = now + 60.0
             if isinstance(data, dict):
-                self.cooldown_until = float(data.get("cooldown_until") or 0.0)
+                cd = float(data.get("cooldown_until") or 0.0)
+                self.cooldown_until = cd if cd <= now + COOLDOWN_ON_429_SEC + 60.0 else 0.0
+                self.consecutive_429 = int(data.get("consecutive_429") or 0)
                 raw_ts = data.get("timestamps") or []
-                return [float(t) for t in raw_ts if float(t) >= cutoff]
+                return [float(t) for t in raw_ts if cutoff <= float(t) <= max_valid]
             if isinstance(data, list):
-                return [float(t) for t in data if float(t) >= cutoff]
+                return [float(t) for t in data if cutoff <= float(t) <= max_valid]
             return []
         except (OSError, ValueError, TypeError):
             return []
@@ -57,23 +61,31 @@ class RateGuard:
     def _save(self) -> None:
         now = time.time()
         cutoff = now - 3600.0
-        self.timestamps = [t for t in self.timestamps if t >= cutoff]
-        if self.cooldown_until <= now:
+        max_valid = now + 60.0
+        self.timestamps = [t for t in self.timestamps if cutoff <= t <= max_valid]
+        if self.cooldown_until <= now or self.cooldown_until > now + COOLDOWN_ON_429_SEC + 60.0:
             self.cooldown_until = 0.0
         self.history_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"timestamps": self.timestamps, "cooldown_until": self.cooldown_until}
+        payload = {
+            "timestamps": self.timestamps,
+            "cooldown_until": self.cooldown_until,
+            "consecutive_429": self.consecutive_429,
+        }
         self.history_path.write_text(json.dumps(payload), encoding="utf-8")
 
     def check_budget(self) -> None:
         """Raise RateBudgetExceeded if cooldown, hourly, or session limits are active."""
         now = time.time()
+        if self.cooldown_until > now + COOLDOWN_ON_429_SEC + 60.0:
+            self.cooldown_until = 0.0
         if self.cooldown_until > now:
             remaining = max(1, int(self.cooldown_until - now))
             raise CircuitBreakerOpen(
                 f"YouTube cooldown active ({remaining}s remaining). Resume later."
             )
         cutoff = now - 3600.0
-        self.timestamps = [t for t in self.timestamps if t >= cutoff]
+        max_valid = now + 60.0
+        self.timestamps = [t for t in self.timestamps if cutoff <= t <= max_valid]
         if len(self.timestamps) >= MAX_SUBTITLE_REQ_PER_HOUR:
             raise RateBudgetExceeded(
                 f"Hourly subtitle budget reached ({MAX_SUBTITLE_REQ_PER_HOUR}/hr). Resume later."
@@ -97,10 +109,12 @@ class RateGuard:
         self.consecutive_429 += 1
         if self.consecutive_429 >= MAX_CONSECUTIVE_429:
             self.cooldown_until = time.time() + COOLDOWN_ON_429_SEC
+            self.consecutive_429 = 0
             self._save()
             raise CircuitBreakerOpen(
-                f"Hit {self.consecutive_429} consecutive HTTP 429s; cooling down for {COOLDOWN_ON_429_SEC}s."
+                f"Hit {MAX_CONSECUTIVE_429} consecutive HTTP 429s; cooling down for {COOLDOWN_ON_429_SEC}s."
             )
+        self._save()
 
     def wait_between_metadata_checks(self) -> float:
         total = random.uniform(*METADATA_DELAY_RANGE_SEC)

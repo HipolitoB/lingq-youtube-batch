@@ -145,13 +145,25 @@ class LingQClient:
                 )
 
             if 200 <= resp.status_code < 300:
-                payload = resp.json()
+                try:
+                    payload = resp.json()
+                except ValueError:
+                    return ImportResult(
+                        success=False,
+                        error_code=ErrorCode.ERR_LINGQ_BAD_REQUEST,
+                        error_detail=f"Non-JSON 2xx response: {resp.text[:200]}",
+                    )
                 lesson_url = str(payload.get("lessonURL") or payload.get("url") or "")
                 return ImportResult(success=True, lesson_url=lesson_url)
 
+            err_code = (
+                ErrorCode.ERR_LINGQ_BAD_REQUEST
+                if 400 <= resp.status_code < 500
+                else ErrorCode.ERR_LINGQ_RATE_LIMITED
+            )
             return ImportResult(
                 success=False,
-                error_code=ErrorCode.ERR_LINGQ_BAD_REQUEST if resp.status_code == 400 else ErrorCode.ERR_LINGQ_RATE_LIMITED,
+                error_code=err_code,
                 error_detail=f"HTTP {resp.status_code}: {resp.text[:200]}",
             )
 
